@@ -150,6 +150,12 @@ assert_contains "wayland-fallback-gs" "$out" "gamescope"
 assert_contains "wayland-fallback-hdr-flag" "$out" "--hdr-enabled"
 assert_not_contains "wayland-fallback-no-proton-hdr" "$out" "PROTON_ENABLE_HDR=1"
 
+# 8c. cachy-wayland on native Linux binary exports both SDL2 and SDL3 Wayland vars
+out=$(run_cg "$MOCK_BIN/cachy-wayland" --dry-run -- "$d_nat/native_bin")
+assert_contains "wayland-native-sdl2" "$out" "SDL_VIDEODRIVER=wayland"
+assert_contains "wayland-native-sdl3" "$out" "SDL_VIDEO_DRIVER=wayland"
+assert_not_contains "wayland-native-no-proton" "$out" "PROTON_ENABLE_WAYLAND"
+
 # 9. HDR + multi-monitor + render-res + borderless mode inside gamescope
 out=$(run_cg "$SCRIPT" --dry-run --res=3840x2160 --render-res=2560x1440 --fps=116 --hdr --output=DP-2 --mode=borderless -- "$FAKE_GAME/TestGame.exe")
 assert_contains "gs-hdr-env" "$out" "DXVK_HDR=1"

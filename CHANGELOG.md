@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.2] - 2026-12-11
+### Fixed
+- Native Linux launches under `cachy-wayland` / `--wayland` now export **both** `SDL_VIDEODRIVER=wayland` (SDL2) and `SDL_VIDEO_DRIVER=wayland` (SDL3), ensuring modern SDL3 native games and recomps use native Wayland instead of falling back to XWayland.
+
 ## [2.1.1] - 2026-12-11
 ### Changed
 - Native Proton upscaler flags (`--fsr4=on|<ver>`, `--fsr3=on|<ver>`, `--xess=on|<ver>`, `--dlss=on|<ver>`) now **automatically yield** when an OptiScaler proxy DLL is detected next to the game `.exe`, making it completely safe to set global defaults like `*  fsr4=on` in `games.conf` without conflicting with OptiScaler titles.

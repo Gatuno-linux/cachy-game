@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='2.1.1'
+VERSION='2.1.2'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -1395,10 +1395,11 @@ if [ "$wayland" = 1 ]; then
     if [ "$wine" != 1 ]; then
         if [ -z "${SDL_VIDEODRIVER:-}" ]; then
             set_export SDL_VIDEODRIVER wayland
-            log "wayland: native Linux launch -> SDL_VIDEODRIVER=wayland set (PROTON_ENABLE_WAYLAND skipped)"
-        else
-            log "wayland: native Linux launch -> keeping SDL_VIDEODRIVER=$SDL_VIDEODRIVER (PROTON_ENABLE_WAYLAND skipped)"
         fi
+        if [ -z "${SDL_VIDEO_DRIVER:-}" ]; then
+            set_export SDL_VIDEO_DRIVER wayland
+        fi
+        log "wayland: native Linux launch -> SDL_VIDEODRIVER=$SDL_VIDEODRIVER SDL_VIDEO_DRIVER=$SDL_VIDEO_DRIVER (PROTON_ENABLE_WAYLAND skipped)"
     elif [ "$is_wineland" = 1 ]; then
         log "wayland: Proton-Wineland detected -> PROTON_ENABLE_WAYLAND skipped (Wineland is Wayland-native)"
     else
