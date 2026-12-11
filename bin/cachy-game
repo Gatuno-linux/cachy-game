@@ -87,9 +87,22 @@ detect_display() {
 
     DET_W=0; DET_H=0; DET_HZ=0; DET_OUTPUT=''; DET_SOURCE=''
 
-    # 1. Niri (niri msg outputs)
+    # 1. Niri (prefer focused output on multi-monitor setups when --output is unset)
     if [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then
         local _re_niri_out='^Output.*\(([^)]+)\)[[:space:]]*$'
+        if [ -z "$pref_out" ]; then
+            while IFS= read -r line; do
+                if [[ "$line" =~ $_re_niri_out ]]; then
+                    out_name="${BASH_REMATCH[1]}"
+                elif [[ "$line" =~ Current[[:space:]]+mode:[[:space:]]*([0-9]+)x([0-9]+)[[:space:]]*@[[:space:]]*([0-9]+(\.[0-9]+)?) ]]; then
+                    DET_W="${BASH_REMATCH[1]}"; DET_H="${BASH_REMATCH[2]}"
+                    round_hz "${BASH_REMATCH[3]}" && DET_HZ="$REPLY" || DET_HZ=0
+                    DET_OUTPUT="$out_name"; DET_SOURCE='niri'
+                    return 0
+                fi
+            done < <(niri msg focused-output 2>/dev/null || true)
+        fi
+        out_name=''; cur_match=0
         while IFS= read -r line; do
             if [[ "$line" =~ $_re_niri_out ]]; then
                 out_name="${BASH_REMATCH[1]}"
@@ -114,12 +127,12 @@ detect_display() {
 
     # 2. Hyprland (hyprctl monitors)
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
-        local _is_focused=0 _has_focused=0
+        local _has_focused=0
         out_name=''; _w=0; _h=0; _hz=0
         while IFS= read -r line; do
             if [[ "$line" =~ ^Monitor[[:space:]]+([^[:space:]]+) ]]; then
                 out_name="${BASH_REMATCH[1]}"
-                _w=0; _h=0; _hz=0; _is_focused=0
+                _w=0; _h=0; _hz=0
                 cur_match=0
                 [ -n "$pref_out" ] && [ "${out_name,,}" = "${pref_out,,}" ] && cur_match=1
             elif [[ "$line" =~ ^[[:space:]]+([0-9]+)x([0-9]+)@([0-9]+(\.[0-9]+)?) ]]; then
@@ -132,7 +145,6 @@ detect_display() {
                     cand_w=$_w; cand_h=$_h; cand_hz=$_hz; cand_out="$out_name"
                 fi
             elif [[ "$line" =~ focused:[[:space:]]*yes ]] && [ "$_w" -gt 0 ] && [ "$_has_focused" = 0 ]; then
-                _is_focused=1
                 _has_focused=1
                 cand_w=$_w; cand_h=$_h; cand_hz=$_hz; cand_out="$out_name"
             fi
@@ -976,15 +988,22 @@ case "${mode,,}" in
 esac
 
 # ------------------------------------------------------- gamescope options ----
+nested=0
+[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && nested=1
+[ "$has_gamescope" = 1 ] && nested=1
+
 # Auto-detect monitor resolution / refresh rate only when needed.
 need_display_detect=0
-if [ "$use_gamescope" = on ]; then
+if [ "$use_gamescope" = on ] && [ "$nested" != 1 ]; then
     if [ "${res,,}" = auto ] && [ -z "$w" ] && [ -z "$h" ]; then need_display_detect=1; fi
     if [ "${fps,,}" = auto ]; then need_display_detect=1; fi
 fi
 if [ "$need_display_detect" = 1 ]; then
     if detect_display "$output_pref"; then
-        log "display: detected ${DET_W}x${DET_H}${DET_HZ:+@${DET_HZ}Hz}${DET_OUTPUT:+ [$DET_OUTPUT]} via $DET_SOURCE"
+        _det_hz_str=''
+        [ "$DET_HZ" -gt 0 ] && _det_hz_str="@${DET_HZ}Hz"
+        log "display: detected ${DET_W}x${DET_H}${_det_hz_str}${DET_OUTPUT:+ [$DET_OUTPUT]} via $DET_SOURCE"
+        unset _det_hz_str
     else
         log "display: auto-detection unavailable -> leaving unset gamescope dimensions/rate to gamescope"
     fi
@@ -1225,16 +1244,6 @@ if [ "$wayland" = 1 ]; then
     fi
 fi
 
-if [ "$hdr" = on ]; then
-    if [ "$wine" = 1 ]; then
-        set_export DXVK_HDR 1
-        if [ "$wayland" = 1 ] && [ "$use_gamescope" = off ]; then
-            set_export PROTON_ENABLE_HDR 1
-        fi
-    fi
-    log "hdr: enabled (DXVK_HDR=1${use_gamescope:+, gamescope=$use_gamescope})"
-fi
-
 # Applies "NAME=value" tokens (games.conf env= first, then the CLI).
 apply_extra_env() {
     local mode_err="${2:-warn}" kv name
@@ -1412,9 +1421,6 @@ if [ -n "$gl" ]; then
     esac
 fi
 
-nested=0
-[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && nested=1
-[ "$has_gamescope" = 1 ] && nested=1
 hud_fallback=0
 mangoapp_added=0
 
@@ -1424,6 +1430,16 @@ mangoapp_added=0
 if [ "${gc_variant:-0}" = 1 ] && [ "$wayland" != 1 ] && [ "$gc_set" = 0 ]; then
     use_gamescope=on
     log "gamescope: re-enabled (Wine Wayland disabled and no other mode was chosen)"
+fi
+
+if [ "$hdr" = on ]; then
+    if [ "$wine" = 1 ]; then
+        set_export DXVK_HDR 1
+        if [ "$wayland" = 1 ] && [ "$use_gamescope" = off ]; then
+            set_export PROTON_ENABLE_HDR 1
+        fi
+    fi
+    log "hdr: enabled (wine=$wine, gamescope=$use_gamescope, wayland=$wayland)"
 fi
 
 cmd=()

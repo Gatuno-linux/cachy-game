@@ -144,6 +144,12 @@ assert_contains "wayland-hdr-proton" "$out" "PROTON_ENABLE_HDR=1"
 assert_contains "wayland-mangohud" "$out" "mangohud"
 assert_not_contains "wayland-no-gamescope" "$out" "gamescope"
 
+# 8b. cachy-wayland --no-wayland --hdr falls back to gamescope without PROTON_ENABLE_HDR
+out=$(run_cg "$MOCK_BIN/cachy-wayland" --dry-run --no-wayland --hdr --res=1920x1080 --fps=60 -- "$FAKE_GAME/TestGame.exe")
+assert_contains "wayland-fallback-gs" "$out" "gamescope"
+assert_contains "wayland-fallback-hdr-flag" "$out" "--hdr-enabled"
+assert_not_contains "wayland-fallback-no-proton-hdr" "$out" "PROTON_ENABLE_HDR=1"
+
 # 9. HDR + multi-monitor + render-res + borderless mode inside gamescope
 out=$(run_cg "$SCRIPT" --dry-run --res=3840x2160 --render-res=2560x1440 --fps=116 --hdr --output=DP-2 --mode=borderless -- "$FAKE_GAME/TestGame.exe")
 assert_contains "gs-hdr-env" "$out" "DXVK_HDR=1"
