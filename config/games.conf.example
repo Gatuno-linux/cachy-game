@@ -20,7 +20,9 @@
 #    unfocused-fps=0|N              output=<connector>
 #    mode=fullscreen|borderless|windowed
 #    hdr=on|off                     hud=on|off
-#    fsr4=auto|off|on|force         gamescope=on|off
+#    fsr4=auto|off|on|force|<ver>   fsr4-hud=on|off
+#    fsr3=off|on|<ver>              xess=off|on|<ver>
+#    dlss=off|on|<ver>              gamescope=on|off
 #    game-performance=on|off        wayland=on|off
 #    backend=sdl|wayland|drm        grab=on|off
 #    adaptive=on|off                vk=radv|amdvlk|nvidia|intel|anv

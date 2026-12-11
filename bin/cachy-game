@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='2.0.0'
+VERSION='2.1.0'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -292,7 +292,11 @@ output_pref="${CACHY_OUTPUT:-}"                 # ""|<connector> (--prefer-outpu
 mode="${CACHY_MODE:-fullscreen}"                # fullscreen|borderless|windowed
 hdr="${CACHY_HDR:-off}"                         # on|off
 hud="${CACHY_HUD:-on}"                          # on|off
-fsr4="${CACHY_FSR4:-auto}"                      # auto|off|on|force
+fsr4="${CACHY_FSR4:-auto}"                      # auto|off|on|force|<version>
+fsr4_hud="${CACHY_FSR4_HUD:-off}"               # on|off (PROTON_FSR4_INDICATOR)
+fsr3="${CACHY_FSR3:-off}"                       # off|on|<version> (PROTON_FFX3/FSR3_UPGRADE)
+xess="${CACHY_XESS:-off}"                       # off|on|<version> (PROTON_XESS_UPGRADE)
+dlss="${CACHY_DLSS:-off}"                       # off|on|<version> (PROTON_DLSS_UPGRADE)
 use_gamescope="${CACHY_GAMESCOPE:-on}"          # on|off
 use_game_perf="${CACHY_GAME_PERFORMANCE:-on}"   # on|off (CachyOS game-performance)
 backend="${CACHY_BACKEND:-}"                    # ""|sdl|wayland|drm
@@ -312,6 +316,7 @@ want_status=0
 
 norm_onoff "$hdr"           && hdr=$REPLY           || die "invalid HDR value '$hdr' (CACHY_HDR; expected on|off)"
 norm_onoff "$hud"           && hud=$REPLY           || die "invalid HUD value '$hud' (CACHY_HUD; expected on|off)"
+norm_onoff "$fsr4_hud"      && fsr4_hud=$REPLY      || die "invalid FSR4_HUD value '$fsr4_hud' (CACHY_FSR4_HUD; expected on|off)"
 norm_onoff "$use_gamescope" && use_gamescope=$REPLY || die "invalid GAMESCOPE value '$use_gamescope' (CACHY_GAMESCOPE; expected on|off)"
 norm_onoff "$use_game_perf" && use_game_perf=$REPLY || die "invalid GAME_PERFORMANCE value '$use_game_perf' (CACHY_GAME_PERFORMANCE; expected on|off)"
 norm_onoff "$grab"          && grab=$REPLY          || die "invalid GRAB value '$grab' (CACHY_GRAB; expected on|off)"
@@ -345,7 +350,9 @@ ENV_BLOCK='PATH HOME USER LOGNAME SHELL WINEPREFIX PROTONPATH GAMEID FAUGUSID LO
 
 # set-flags: 1 when the value came from env or CLI (config file must not win)
 proxy_set=0; fps_set=0; unfocused_fps_set=0; res_set=0; render_res_set=0
-output_set=0; mode_set=0; hdr_set=0; hud_set=0; fsr4_set=0; gc_set=0; gp_set=0
+output_set=0; mode_set=0; hdr_set=0; hud_set=0
+fsr4_set=0; fsr4_hud_set=0; fsr3_set=0; xess_set=0; dlss_set=0
+gc_set=0; gp_set=0
 wayland_set=0; backend_set=0; grab_set=0; adaptive_set=0; vk_set=0; gl_set=0
 [ -n "${CACHY_PROXY:-}" ]                 && proxy_set=1
 [ -n "${CACHY_FPS:-}" ]                   && fps_set=1
@@ -357,6 +364,10 @@ if [ -n "${CACHY_RES:-}" ] || [ -n "${CACHY_WIDTH:-}" ] || [ -n "${CACHY_HEIGHT:
 [ -n "${CACHY_HDR:-}" ]                   && hdr_set=1
 [ -n "${CACHY_HUD:-}" ]                   && hud_set=1
 [ -n "${CACHY_FSR4:-}" ]                  && fsr4_set=1
+[ -n "${CACHY_FSR4_HUD:-}" ]              && fsr4_hud_set=1
+[ -n "${CACHY_FSR3:-}" ]                  && fsr3_set=1
+[ -n "${CACHY_XESS:-}" ]                  && xess_set=1
+[ -n "${CACHY_DLSS:-}" ]                  && dlss_set=1
 [ -n "${CACHY_GAMESCOPE:-}" ]             && gc_set=1
 [ -n "${CACHY_GAME_PERFORMANCE:-}" ]      && gp_set=1
 [ -n "${CACHY_WAYLAND:-}" ]               && wayland_set=1
@@ -436,9 +447,16 @@ OPTIONS
                             PROTON_ENABLE_HDR=1 under Wine Wayland)
   --hud=on|off              --mangoapp on/off (default on). Without gamescope
                             it falls back to mangohud
-  --fsr4=auto|off|on|force  auto (default): leave PROTON_FSR4_UPGRADE alone,
-                            only forcing 0 if a proxy is present and env had it
-                            enabled; off: pin 0; on/force: export 1
+  --fsr4=auto|off|on|force|<ver>
+                            PROTON_FSR4_UPGRADE: auto (default) leaves Proton
+                            untouched unless an OptiScaler proxy is present;
+                            off pins 0; on/force exports 1; <ver> (e.g. 4.1.1)
+                            pins a specific version
+  --fsr4-hud | --no-fsr4-hud
+                            export PROTON_FSR4_INDICATOR=1 (on-screen FSR4 HUD)
+  --fsr3=off|on|<ver>       export PROTON_FFX3_UPGRADE + PROTON_FSR3_UPGRADE
+  --xess=off|on|<ver>       export PROTON_XESS_UPGRADE
+  --dlss=off|on|<ver>       export PROTON_DLSS_UPGRADE
   --proton-upscalers=auto|on|off
                             auto (default): PROTONFIXES_DISABLE_UPSCALERS=1
                             when a proxy is detected; on: never touch it
@@ -464,10 +482,11 @@ OPTIONS
 ENVIRONMENT (CACHY_* prefix, same meaning as flags)
   CACHY_PROXY CACHY_RES CACHY_WIDTH CACHY_HEIGHT CACHY_RENDER_RES CACHY_FPS
   CACHY_UNFOCUSED_FPS CACHY_OUTPUT CACHY_MODE CACHY_HDR CACHY_HUD CACHY_FSR4
-  CACHY_GAMESCOPE CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB
-  CACHY_ADAPTIVE_SYNC CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV
-  CACHY_GAMESCOPE_ARGS CACHY_DETECT CACHY_DRY_RUN CACHY_EXPLAIN
-  CACHY_PROTON_UPSCALERS CACHY_CLEAN_PRELOAD
+  CACHY_FSR4_HUD CACHY_FSR3 CACHY_XESS CACHY_DLSS CACHY_GAMESCOPE
+  CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB CACHY_ADAPTIVE_SYNC
+  CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV CACHY_GAMESCOPE_ARGS
+  CACHY_DETECT CACHY_DRY_RUN CACHY_EXPLAIN CACHY_PROTON_UPSCALERS
+  CACHY_CLEAN_PRELOAD
 
 PER-GAME OVERRIDES  (~/.config/cachy-game/games.conf, optional)
   <match>  key=value [key=value ...]
@@ -475,8 +494,8 @@ PER-GAME OVERRIDES  (~/.config/cachy-game/games.conf, optional)
             LUTRIS_GAME_UUID / exe basename (lowercase, no .exe) / glob / *
             (specific rules override '*'; '*' acts as global defaults)
     keys  : proxy= res= render-res= fps= unfocused-fps= output= mode= hdr=
-            hud= fsr4= gamescope= game-performance= wayland= backend= grab=
-            adaptive= vk= gl= env=
+            hud= fsr4= fsr4-hud= fsr3= xess= dlss= gamescope=
+            game-performance= wayland= backend= grab= adaptive= vk= gl= env=
   Example:
     *                             fps=158 unfocused-fps=60
     horizon-zero-dawn-remastered  proxy=winmm
@@ -632,6 +651,15 @@ while [ $# -gt 0 ]; do
         --hud)       [ $# -ge 2 ] || die "--hud needs a value"; norm_onoff "$2" || die "invalid --hud '$2' (expected on|off)"; hud=$REPLY; hud_set=1; shift 2 ;;
         --fsr4=*)    fsr4="${1#*=}"; fsr4_set=1; shift ;;
         --fsr4)      [ $# -ge 2 ] || die "--fsr4 needs a value"; fsr4="$2"; fsr4_set=1; shift 2 ;;
+        --fsr4-hud)  fsr4_hud=on; fsr4_hud_set=1; shift ;;
+        --no-fsr4-hud) fsr4_hud=off; fsr4_hud_set=1; shift ;;
+        --fsr4-hud=*) norm_onoff "${1#*=}" || die "invalid --fsr4-hud '${1#*=}' (expected on|off)"; fsr4_hud=$REPLY; fsr4_hud_set=1; shift ;;
+        --fsr3=*)    fsr3="${1#*=}"; fsr3_set=1; shift ;;
+        --fsr3)      [ $# -ge 2 ] || die "--fsr3 needs a value"; fsr3="$2"; fsr3_set=1; shift 2 ;;
+        --xess=*)    xess="${1#*=}"; xess_set=1; shift ;;
+        --xess)      [ $# -ge 2 ] || die "--xess needs a value"; xess="$2"; xess_set=1; shift 2 ;;
+        --dlss=*)    dlss="${1#*=}"; dlss_set=1; shift ;;
+        --dlss)      [ $# -ge 2 ] || die "--dlss needs a value"; dlss="$2"; dlss_set=1; shift 2 ;;
         --proton-upscalers=*) proton_upscalers="${1#*=}"; shift ;;
         --proton-upscalers)   [ $# -ge 2 ] || die "--proton-upscalers needs a value"; proton_upscalers="$2"; shift 2 ;;
         --clean-preload) clean_preload=1; shift ;;
@@ -865,10 +893,32 @@ apply_cfg_rest() {
                 ;;
             fsr4=*)
                 if [ "$fsr4_set" != 1 ]; then
-                    case "$val" in
-                        auto|off|on|force) fsr4="$val"; fsr4_set=1 ;;
-                        *) log "warn: invalid fsr4 value in games.conf: $kv" ;;
-                    esac
+                    if [[ "$val" =~ ^(auto|off|on|force|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr4="$val"; fsr4_set=1
+                    else log "warn: invalid fsr4 value in games.conf: $kv"; fi
+                fi
+                ;;
+            fsr4-hud=*|fsr4_hud=*)
+                if [ "$fsr4_hud_set" != 1 ]; then
+                    if norm_onoff "$val"; then fsr4_hud=$REPLY; fsr4_hud_set=1
+                    else log "warn: invalid fsr4-hud value in games.conf: $kv"; fi
+                fi
+                ;;
+            fsr3=*)
+                if [ "$fsr3_set" != 1 ]; then
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr3="$val"; fsr3_set=1
+                    else log "warn: invalid fsr3 value in games.conf: $kv"; fi
+                fi
+                ;;
+            xess=*)
+                if [ "$xess_set" != 1 ]; then
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then xess="$val"; xess_set=1
+                    else log "warn: invalid xess value in games.conf: $kv"; fi
+                fi
+                ;;
+            dlss=*)
+                if [ "$dlss_set" != 1 ]; then
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then dlss="$val"; dlss_set=1
+                    else log "warn: invalid dlss value in games.conf: $kv"; fi
                 fi
                 ;;
             gamescope=*)
@@ -1211,16 +1261,107 @@ case "$fsr4" in
             set_export PROTON_FSR4_UPGRADE 0
         fi
         ;;
-    off)
-        set_export PROTON_FSR4_UPGRADE 0
+    off|0)
+        [ "$wine" = 1 ] && set_export PROTON_FSR4_UPGRADE 0
         ;;
-    on|force)
-        set_export PROTON_FSR4_UPGRADE 1
-        if [ -n "$proxy" ]; then
-            note "warning: --fsr4=${fsr4} with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
+    on|force|1)
+        if [ "$wine" = 1 ]; then
+            set_export PROTON_FSR4_UPGRADE 1
+            if [ -n "$proxy" ]; then
+                note "warning: --fsr4=${fsr4} with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
+            fi
         fi
         ;;
-    *) die "--fsr4 expects auto|off|on|force" ;;
+    *)
+        if [[ "$fsr4" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
+            if [ "$wine" = 1 ]; then
+                set_export PROTON_FSR4_UPGRADE "$fsr4"
+                if [ -n "$proxy" ]; then
+                    note "warning: --fsr4=${fsr4} with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
+                fi
+            fi
+        else
+            die "--fsr4 expects auto|off|on|force|<version> (e.g. 4.1.1)"
+        fi
+        ;;
+esac
+
+if [ "$fsr4_hud" = on ] && [ "$wine" = 1 ]; then
+    set_export PROTON_FSR4_INDICATOR 1
+fi
+
+case "$fsr3" in
+    off|0|"") ;;
+    on|1)
+        if [ "$wine" = 1 ]; then
+            set_export PROTON_FFX3_UPGRADE 1
+            set_export PROTON_FSR3_UPGRADE 1
+            if [ -n "$proxy" ]; then
+                note "warning: --fsr3=${fsr3} with proxy '${proxy}': Proton FSR3 upgrade and OptiScaler compete for the upscaler"
+            fi
+        fi
+        ;;
+    *)
+        if [[ "$fsr3" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
+            if [ "$wine" = 1 ]; then
+                set_export PROTON_FFX3_UPGRADE "$fsr3"
+                set_export PROTON_FSR3_UPGRADE "$fsr3"
+                if [ -n "$proxy" ]; then
+                    note "warning: --fsr3=${fsr3} with proxy '${proxy}': Proton FSR3 upgrade and OptiScaler compete for the upscaler"
+                fi
+            fi
+        else
+            die "--fsr3 expects off|on|<version>"
+        fi
+        ;;
+esac
+
+case "$xess" in
+    off|0|"") ;;
+    on|1)
+        if [ "$wine" = 1 ]; then
+            set_export PROTON_XESS_UPGRADE 1
+            if [ -n "$proxy" ]; then
+                note "warning: --xess=${xess} with proxy '${proxy}': Proton XeSS upgrade and OptiScaler compete for the upscaler"
+            fi
+        fi
+        ;;
+    *)
+        if [[ "$xess" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
+            if [ "$wine" = 1 ]; then
+                set_export PROTON_XESS_UPGRADE "$xess"
+                if [ -n "$proxy" ]; then
+                    note "warning: --xess=${xess} with proxy '${proxy}': Proton XeSS upgrade and OptiScaler compete for the upscaler"
+                fi
+            fi
+        else
+            die "--xess expects off|on|<version>"
+        fi
+        ;;
+esac
+
+case "$dlss" in
+    off|0|"") ;;
+    on|1)
+        if [ "$wine" = 1 ]; then
+            set_export PROTON_DLSS_UPGRADE 1
+            if [ -n "$proxy" ]; then
+                note "warning: --dlss=${dlss} with proxy '${proxy}': Proton DLSS upgrade and OptiScaler compete for the upscaler"
+            fi
+        fi
+        ;;
+    *)
+        if [[ "$dlss" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
+            if [ "$wine" = 1 ]; then
+                set_export PROTON_DLSS_UPGRADE "$dlss"
+                if [ -n "$proxy" ]; then
+                    note "warning: --dlss=${dlss} with proxy '${proxy}': Proton DLSS upgrade and OptiScaler compete for the upscaler"
+                fi
+            fi
+        else
+            die "--dlss expects off|on|<version>"
+        fi
+        ;;
 esac
 
 is_wineland=0

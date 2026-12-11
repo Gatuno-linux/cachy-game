@@ -191,7 +191,34 @@ assert_contains "guard-fsr4-proxy" "$out" "PROTON_FSR4_UPGRADE=0"
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --gl=zink -- "$FAKE_GAME/TestGame.exe")
 assert_contains "gl-zink-after-gs" "$out" "-- env MESA_LOADER_DRIVER_OVERRIDE=zink"
 
-# 12. Sanity error checks
+# 12. Native Proton upscaler flags (FSR4 version, FSR4 HUD, FSR3, XeSS, DLSS)
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --fsr4=4.1.1 --fsr4-hud -- "$FAKE_GAME/TestGame.exe")
+assert_contains "upscaler-fsr4-ver" "$out" "PROTON_FSR4_UPGRADE=4.1.1"
+assert_contains "upscaler-fsr4-hud" "$out" "PROTON_FSR4_INDICATOR=1"
+
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --fsr3=on --xess=on --dlss=on -- "$FAKE_GAME/TestGame.exe")
+assert_contains "upscaler-ffx3" "$out" "PROTON_FFX3_UPGRADE=1"
+assert_contains "upscaler-fsr3" "$out" "PROTON_FSR3_UPGRADE=1"
+assert_contains "upscaler-xess" "$out" "PROTON_XESS_UPGRADE=1"
+assert_contains "upscaler-dlss" "$out" "PROTON_DLSS_UPGRADE=1"
+
+# Native Linux game skips Proton upscaler env vars
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --fsr4=on --fsr4-hud --dlss=on -- "$d_nat/native_bin")
+assert_not_contains "upscaler-native-no-fsr4" "$out" "PROTON_FSR4_UPGRADE"
+assert_not_contains "upscaler-native-no-hud" "$out" "PROTON_FSR4_INDICATOR"
+assert_not_contains "upscaler-native-no-dlss" "$out" "PROTON_DLSS_UPGRADE"
+
+# games.conf upscaler keys
+cat >"$FAKE_HOME/.config/cachy-game/games.conf" <<'EOF'
+testgame  fsr4=4.1.1 fsr4-hud=on xess=on
+EOF
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$FAKE_GAME/TestGame.exe")
+assert_contains "conf-fsr4-ver" "$out" "PROTON_FSR4_UPGRADE=4.1.1"
+assert_contains "conf-fsr4-hud" "$out" "PROTON_FSR4_INDICATOR=1"
+assert_contains "conf-xess" "$out" "PROTON_XESS_UPGRADE=1"
+rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
+
+# 13. Sanity error checks
 assert_fails "err-unexpanded-command" run_cg "$SCRIPT" --dry-run -- %command%
 assert_fails "err-recursive-call" run_cg "$SCRIPT" --dry-run -- cachy-game /bin/true
 assert_fails "err-no-command" run_cg "$SCRIPT" --dry-run

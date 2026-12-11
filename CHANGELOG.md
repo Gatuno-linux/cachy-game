@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.1.0] - 2026-12-11
+### Added
+- Native Proton-CachyOS / GE-Proton upscaler upgrade flags (usable without OptiScaler):
+  - `--fsr4=auto|off|on|force|<version>` (now accepts explicit versions such as `4.1.1`)
+  - `--fsr4-hud` / `--no-fsr4-hud` (`PROTON_FSR4_INDICATOR=1`)
+  - `--fsr3=off|on|<version>` (`PROTON_FFX3_UPGRADE` + `PROTON_FSR3_UPGRADE`)
+  - `--xess=off|on|<version>` (`PROTON_XESS_UPGRADE`)
+  - `--dlss=off|on|<version>` (`PROTON_DLSS_UPGRADE`)
+- Full `games.conf` (`fsr4=`, `fsr4-hud=`, `fsr3=`, `xess=`, `dlss=`) and `CACHY_*` environment variable support for all native upscaler flags.
+- Automatic collision warnings if native Proton upscaler upgrades are explicitly combined with an OptiScaler proxy DLL; skipped cleanly on native Linux binaries.
+
 ## [2.0.0] - 2026-12-11
 ### Added
 - Multi-desktop monitor auto-detection (`niri`, `hyprctl`, `kscreen-doctor`, `wlr-randr`, `xrandr`, and DRM sysfs fallback) for `--res=auto` and `--fps=auto`.

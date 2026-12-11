@@ -36,11 +36,11 @@ Linux gamers on CachyOS who combine **OptiScaler**, **gamescope**, **MangoHud**,
 ## Key Features
 
 - **OptiScaler proxy auto-detection (`stat(2)`-only):** Checks the game `.exe` directory (and `STEAM_COMPAT_INSTALL_PATH`) for all 7 official OptiScaler proxy names (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`, case-insensitive, newest mtime wins), safely merges `WINEDLLOVERRIDES="<proxy>=n,b"`, and sets `PROTONFIXES_DISABLE_UPSCALERS=1`.
+- **Native Proton upscaler upgrades (no OptiScaler needed):** First-class flags for Proton-CachyOS and GE-Proton's built-in upscaler upgrades — `--fsr4=on|4.1.1` (`PROTON_FSR4_UPGRADE`), `--fsr4-hud` (`PROTON_FSR4_INDICATOR=1`), `--fsr3=on` (`PROTON_FFX3_UPGRADE` + `PROTON_FSR3_UPGRADE`), `--xess=on` (`PROTON_XESS_UPGRADE`), and `--dlss=on` (`PROTON_DLSS_UPGRADE`) — with automatic collision warnings if an OptiScaler proxy is also active.
 - **Automatic display & VRR sweet-spot detection:** Detects active monitor resolution and refresh rate on **KDE Plasma** (`kscreen-doctor`), **Hyprland** (`hyprctl`), **Niri** (`niri msg`), **Sway/wlroots** (`wlr-randr`), **X11/XWayland** (`xrandr`), and **DRM sysfs** — automatically applying a VRR-safe `gamescope -r` cap (roughly `-4%`, clamped 3–8 FPS below panel Hz for ≥75 Hz displays) and `-o 60` when unfocused.
 - **CachyOS-native performance integration:** Automatically wraps with `/usr/bin/game-performance` (CPU profile + `scx_loader` + idle inhibit), skips cleanly when `falcond` is active or on non-CachyOS distros, and strips conflicting `gamemoderun` prefixes on CachyOS.
 - **`cachy-wayland` variant:** Symlinked entry point that runs games via `PROTON_ENABLE_WAYLAND=1` **without** `gamescope` (native Wayland client), with automatic `mangohud` fallback and `Proton-Wineland` awareness.
-- **HDR & Multi-monitor ready:** `--hdr` sets `DXVK_HDR=1` + `--hdr-enabled` (or `PROTON_ENABLE_HDR=1` under Wine Wayland); `--output=DP-2` pins `--prefer-output`; `--mode=fullscreen|borderless|windowed`; `--render-res=WxH` sets internal gamescope render resolution (`-w`/`-h`).
-- **Multi-GPU Vulkan/OpenGL controls:** `--vk=radv|amdvlk|nvidia|intel|anv` and `--gl=mesa|zink` (applied after `gamescope --` so gamescope stays on the native driver).
+- **HDR, Multi-monitor & Multi-GPU ready:** Works across **AMD, NVIDIA, and Intel** GPUs *(daily-tested on AMD/RADV; NVIDIA/Intel feedback and PRs welcome)*. Supports `--hdr`, `--output=DP-2`, `--mode=fullscreen|borderless|windowed`, `--render-res=WxH`, `--vk=radv|amdvlk|nvidia|intel|anv`, and `--gl=mesa|zink` (applied after `gamescope --`).
 - **Guard rails & observability:** Skips Wine logic on native Linux games, prevents `MANGOHUD=1` + `--mangoapp` double overlays, prevents nested gamescope, avoids `mangoapp` core dumps (`ulimit -c 0`), redacts secret env vars in logs, and provides `--dry-run`, `--explain`, `--status`, and `~/.local/state/cachy-game/last-run.log`.
 
 ---
@@ -110,6 +110,12 @@ cachy-game --no-gamescope -- %command%
 # Force a specific OptiScaler proxy or disable proxy detection
 cachy-game --proxy=winmm -- %command%
 cachy-game --no-proxy -- %command%
+
+# Use Proton-CachyOS / GE-Proton native upscaler upgrades (without OptiScaler)
+cachy-game --fsr4=on --fsr4-hud -- %command%
+cachy-game --fsr4=4.1.1 -- %command%
+cachy-game --dlss=on -- %command%
+cachy-game --xess=on -- %command%
 ```
 
 ---
@@ -154,7 +160,11 @@ See [`config/games.conf.example`](config/games.conf.example) for the complete li
 | `--gamescope` / `--no-gamescope` | `CACHY_GAMESCOPE` | `on` | Enable/disable gamescope (`off` by default on `cachy-wayland`) |
 | `--game-performance` / `--no-game-performance` | `CACHY_GAME_PERFORMANCE` | `on` | Wrap with CachyOS `game-performance` when available |
 | `--wayland` / `--no-wayland` | `CACHY_WAYLAND` | `0` | Enable `PROTON_ENABLE_WAYLAND=1` (`1` by default on `cachy-wayland`) |
-| `--fsr4=auto\|off\|on\|force` | `CACHY_FSR4` | `auto` | Control `PROTON_FSR4_UPGRADE` |
+| `--fsr4=auto\|off\|on\|force\|<ver>` | `CACHY_FSR4` | `auto` | Control `PROTON_FSR4_UPGRADE` (`on` → `1`, `<ver>` e.g. `4.1.1`) |
+| `--fsr4-hud` / `--no-fsr4-hud` | `CACHY_FSR4_HUD` | `off` | Export `PROTON_FSR4_INDICATOR=1` (on-screen FSR4 HUD) |
+| `--fsr3=off\|on\|<ver>` | `CACHY_FSR3` | `off` | Export `PROTON_FFX3_UPGRADE` + `PROTON_FSR3_UPGRADE` |
+| `--xess=off\|on\|<ver>` | `CACHY_XESS` | `off` | Export `PROTON_XESS_UPGRADE` |
+| `--dlss=off\|on\|<ver>` | `CACHY_DLSS` | `off` | Export `PROTON_DLSS_UPGRADE` |
 | `--proton-upscalers=auto\|on\|off` | `CACHY_PROTON_UPSCALERS` | `auto` | Set `PROTONFIXES_DISABLE_UPSCALERS=1` when a proxy is active |
 | `--vk=radv\|amdvlk\|nvidia\|intel\|anv` | `CACHY_VK` | *(unset)* | Pin `VK_ICD_FILENAMES` |
 | `--gl=mesa\|zink` | `CACHY_GL` | *(unset)* | OpenGL driver override (app-only) |

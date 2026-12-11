@@ -1,6 +1,6 @@
 # Maintainer: Gatuno-linux
 pkgname=cachy-game
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
 pkgdesc='Single launch-option wrapper for CachyOS/Linux gaming (gamescope, OptiScaler auto-detect, game-performance, MangoHud)'
 arch=('any')
