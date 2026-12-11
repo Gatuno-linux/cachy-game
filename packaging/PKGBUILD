@@ -1,0 +1,25 @@
+# Maintainer: Gatuno-linux
+pkgname=cachy-game
+pkgver=2.0.0
+pkgrel=1
+pkgdesc='Single launch-option wrapper for CachyOS/Linux gaming (gamescope, OptiScaler auto-detect, game-performance, MangoHud)'
+arch=('any')
+url='https://github.com/Gatuno-linux/cachy-game'
+license=('MIT')
+depends=('bash')
+optdepends=(
+    'cachyos-settings: native CachyOS game-performance wrapper'
+    'gamescope: micro-compositor for resolution, VRR, HDR and framerate control'
+    'mangohud: performance overlay (mangoapp inside gamescope, mangohud outside)'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "$pkgname-$pkgver"
+    install -Dm755 bin/cachy-game "$pkgdir/usr/bin/cachy-game"
+    ln -s cachy-game "$pkgdir/usr/bin/cachy-wayland"
+    install -Dm644 config/games.conf.example "$pkgdir/usr/share/doc/$pkgname/games.conf.example"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

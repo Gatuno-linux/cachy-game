@@ -1,0 +1,21 @@
+# Changelog
+
+## [2.0.0] - 2026-12-11
+### Added
+- Multi-desktop monitor auto-detection (`niri`, `hyprctl`, `kscreen-doctor`, `wlr-randr`, `xrandr`, and DRM sysfs fallback) for `--res=auto` and `--fps=auto`.
+- Automatic VRR headroom calculation (`~4%` below panel refresh rate, clamped 3–8 FPS for ≥75 Hz displays).
+- HDR support (`--hdr` / `--no-hdr` / `hdr=on|off`): sets `DXVK_HDR=1` + `gamescope --hdr-enabled` (or `PROTON_ENABLE_HDR=1` under Wine Wayland).
+- Multi-monitor connector selection (`--output=<name>` / `output=` -> `gamescope --prefer-output`).
+- Internal render resolution option (`--render-res=WxH` / `render-res=` -> `gamescope -w/-h`).
+- Window mode selector (`--mode=fullscreen|borderless|windowed` / `mode=`).
+- Multi-vendor Vulkan ICD pinning (`--vk=radv|amdvlk|nvidia|intel|anv`).
+- Detected display and GPU vendor summary in `--status`.
+- Installer (`install.sh`), uninstaller (`uninstall.sh`), Arch/CachyOS `PKGBUILD`, automated test suite, and GitHub Actions CI.
+
+### Changed
+- Generalized defaults for any machine/monitor (removed hardcoded hardware/monitor values and legacy `PIKA_*` environment fallbacks).
+- `gamemoderun` is now only stripped when CachyOS `game-performance` or `falcond` is present, improving compatibility with non-CachyOS distros.
+
+## [1.5.4] - 2026-12-11
+- Expanded `stat(2)`-only OptiScaler proxy DLL auto-detection to all 7 official proxy names (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`).
+- Added `--unfocused-fps=N` (`gamescope -o`, default `60`, auto-clamped to `<= --fps`).

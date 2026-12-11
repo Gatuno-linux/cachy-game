@@ -1,0 +1,38 @@
+# =============================================================================
+#  ~/.config/cachy-game/games.conf — Global defaults & per-game overrides
+# =============================================================================
+#  Syntax:
+#    <match>  key=value [key=value ...]
+#
+#  Match patterns (case-insensitive, shell globs allowed):
+#    *                  -> global defaults (overridden by specific rules)
+#    steam-<appid>      -> Steam AppID (e.g. steam-1091500)
+#    <appid>            -> raw Steam AppID
+#    <GAMEID>           -> umu-run / Faugus GAMEID (with or without "umu-")
+#    <FAUGUSID>         -> Faugus ID
+#    heroic-<appname>   -> Heroic app name (with or without "heroic-")
+#    lutris-<uuid>      -> Lutris game UUID (with or without "lutris-")
+#    <exe-basename>     -> lowercase executable name without .exe
+#
+#  Available keys:
+#    proxy=auto|off|<dll>           res=auto|WxH
+#    render-res=WxH                 fps=auto|0|N
+#    unfocused-fps=0|N              output=<connector>
+#    mode=fullscreen|borderless|windowed
+#    hdr=on|off                     hud=on|off
+#    fsr4=auto|off|on|force         gamescope=on|off
+#    game-performance=on|off        wayland=on|off
+#    backend=sdl|wayland|drm        grab=on|off
+#    adaptive=on|off                vk=radv|amdvlk|nvidia|intel|anv
+#    gl=mesa|zink                   env=VAR=VALUE (repeatable, no spaces)
+#
+#  Precedence:
+#    CLI flags > CACHY_* env > specific rule > '*' rule > auto-detection
+#
+#  Examples:
+#    *                             unfocused-fps=60
+#    horizon-zero-dawn-remastered  proxy=winmm
+#    steam-730                     proxy=off hud=off
+#    steam-1091500                 wayland=on gamescope=off hdr=on env=DXVK_HUD=0
+#    cyberpunk2077                 render-res=1920x1080 hdr=on
+# =============================================================================

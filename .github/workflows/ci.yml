@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bash syntax check
+        run: |
+          bash -n bin/cachy-game
+          bash -n install.sh
+          bash -n uninstall.sh
+          bash -n tests/test_cachy_game.sh
+
+      - name: ShellCheck
+        run: |
+          shellcheck -S warning bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
+
+      - name: Run test suite
+        run: bash tests/test_cachy_game.sh
