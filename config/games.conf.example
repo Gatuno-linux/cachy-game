@@ -32,7 +32,7 @@
 #    CLI flags > CACHY_* env > specific rule > '*' rule > auto-detection
 #
 #  Examples:
-#    *                             unfocused-fps=60
+#    *                             unfocused-fps=60 fsr4=on
 #    horizon-zero-dawn-remastered  proxy=winmm
 #    steam-730                     proxy=off hud=off
 #    steam-1091500                 wayland=on gamescope=off hdr=on env=DXVK_HUD=0

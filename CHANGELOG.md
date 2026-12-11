@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.1] - 2026-12-11
+### Changed
+- Native Proton upscaler flags (`--fsr4=on|<ver>`, `--fsr3=on|<ver>`, `--xess=on|<ver>`, `--dlss=on|<ver>`) now **automatically yield** when an OptiScaler proxy DLL is detected next to the game `.exe`, making it completely safe to set global defaults like `*  fsr4=on` in `games.conf` without conflicting with OptiScaler titles.
+- `--fsr4=force` remains available to explicitly force `PROTON_FSR4_UPGRADE=1` even alongside an OptiScaler proxy.
+
 ## [2.1.0] - 2026-12-11
 ### Added
 - Native Proton-CachyOS / GE-Proton upscaler upgrade flags (usable without OptiScaler):

@@ -36,7 +36,7 @@ Linux gamers on CachyOS who combine **OptiScaler**, **gamescope**, **MangoHud**,
 ## Key Features
 
 - **OptiScaler proxy auto-detection (`stat(2)`-only):** Checks the game `.exe` directory (and `STEAM_COMPAT_INSTALL_PATH`) for all 7 official OptiScaler proxy names (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`, case-insensitive, newest mtime wins), safely merges `WINEDLLOVERRIDES="<proxy>=n,b"`, and sets `PROTONFIXES_DISABLE_UPSCALERS=1`.
-- **Native Proton upscaler upgrades (no OptiScaler needed):** First-class flags for Proton-CachyOS and GE-Proton's built-in upscaler upgrades — `--fsr4=on|4.1.1` (`PROTON_FSR4_UPGRADE`), `--fsr4-hud` (`PROTON_FSR4_INDICATOR=1`), `--fsr3=on` (`PROTON_FFX3_UPGRADE` + `PROTON_FSR3_UPGRADE`), `--xess=on` (`PROTON_XESS_UPGRADE`), and `--dlss=on` (`PROTON_DLSS_UPGRADE`) — with automatic collision warnings if an OptiScaler proxy is also active.
+- **Automatic upgrade to the latest Proton FSR 4 / FSR 3 / XeSS / DLSS (no OptiScaler needed):** First-class flags for Proton-CachyOS and GE-Proton's built-in upscaler upgrades — `--fsr4=on` (or a pinned version like `--fsr4=4.1.1` → `PROTON_FSR4_UPGRADE`), `--fsr4-hud` (`PROTON_FSR4_INDICATOR=1`), `--fsr3=on`, `--xess=on`, and `--dlss=on`. Put `*  fsr4=on` once in `games.conf` and forget it: every FSR 3.1+ game without OptiScaler automatically pulls the latest FSR 4 from Proton-CachyOS / GE-Proton (including RDNA 2/3 INT8 and RDNA 4 FP8), while games with an OptiScaler proxy DLL **automatically yield to OptiScaler** with zero conflicts (use `--fsr4=force` to override).
 - **Automatic display & VRR sweet-spot detection:** Detects active monitor resolution and refresh rate on **KDE Plasma** (`kscreen-doctor`), **Hyprland** (`hyprctl`), **Niri** (`niri msg`), **Sway/wlroots** (`wlr-randr`), **X11/XWayland** (`xrandr`), and **DRM sysfs** — automatically applying a VRR-safe `gamescope -r` cap (roughly `-4%`, clamped 3–8 FPS below panel Hz for ≥75 Hz displays) and `-o 60` when unfocused.
 - **CachyOS-native performance integration:** Automatically wraps with `/usr/bin/game-performance` (CPU profile + `scx_loader` + idle inhibit), skips cleanly when `falcond` is active or on non-CachyOS distros, and strips conflicting `gamemoderun` prefixes on CachyOS.
 - **`cachy-wayland` variant:** Symlinked entry point that runs games via `PROTON_ENABLE_WAYLAND=1` **without** `gamescope` (native Wayland client), with automatic `mangohud` fallback and `Proton-Wineland` awareness.
@@ -126,7 +126,9 @@ Precedence order: **CLI flags > `CACHY_*` environment variables > specific rule 
 
 ```ini
 # Global defaults (optional)
-*                             unfocused-fps=60
+# fsr4=on enables Proton-CachyOS / GE-Proton's latest FSR 4 upgrade globally
+# and automatically yields whenever an OptiScaler proxy DLL is detected!
+*                             unfocused-fps=60 fsr4=on
 
 # Match by executable basename (lowercase, no .exe)
 horizon-zero-dawn-remastered  proxy=winmm
@@ -160,7 +162,7 @@ See [`config/games.conf.example`](config/games.conf.example) for the complete li
 | `--gamescope` / `--no-gamescope` | `CACHY_GAMESCOPE` | `on` | Enable/disable gamescope (`off` by default on `cachy-wayland`) |
 | `--game-performance` / `--no-game-performance` | `CACHY_GAME_PERFORMANCE` | `on` | Wrap with CachyOS `game-performance` when available |
 | `--wayland` / `--no-wayland` | `CACHY_WAYLAND` | `0` | Enable `PROTON_ENABLE_WAYLAND=1` (`1` by default on `cachy-wayland`) |
-| `--fsr4=auto\|off\|on\|force\|<ver>` | `CACHY_FSR4` | `auto` | Control `PROTON_FSR4_UPGRADE` (`on` → `1`, `<ver>` e.g. `4.1.1`) |
+| `--fsr4=auto\|off\|on\|force\|<ver>` | `CACHY_FSR4` | `auto` | `PROTON_FSR4_UPGRADE`: `on`/`<ver>` auto-yields to OptiScaler; `force` overrides |
 | `--fsr4-hud` / `--no-fsr4-hud` | `CACHY_FSR4_HUD` | `off` | Export `PROTON_FSR4_INDICATOR=1` (on-screen FSR4 HUD) |
 | `--fsr3=off\|on\|<ver>` | `CACHY_FSR3` | `off` | Export `PROTON_FFX3_UPGRADE` + `PROTON_FSR3_UPGRADE` |
 | `--xess=off\|on\|<ver>` | `CACHY_XESS` | `off` | Export `PROTON_XESS_UPGRADE` |

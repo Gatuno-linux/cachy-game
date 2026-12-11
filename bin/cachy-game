@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='2.1.0'
+VERSION='2.1.1'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -450,8 +450,10 @@ OPTIONS
   --fsr4=auto|off|on|force|<ver>
                             PROTON_FSR4_UPGRADE: auto (default) leaves Proton
                             untouched unless an OptiScaler proxy is present;
-                            off pins 0; on/force exports 1; <ver> (e.g. 4.1.1)
-                            pins a specific version
+                            on/<ver> (e.g. 4.1.1) enables Proton's latest FSR4
+                            upgrade and auto-yields when an OptiScaler proxy
+                            is detected (safe for '*' in games.conf);
+                            force exports 1 even with a proxy; off pins 0
   --fsr4-hud | --no-fsr4-hud
                             export PROTON_FSR4_INDICATOR=1 (on-screen FSR4 HUD)
   --fsr3=off|on|<ver>       export PROTON_FFX3_UPGRADE + PROTON_FSR3_UPGRADE
@@ -1264,20 +1266,36 @@ case "$fsr4" in
     off|0)
         [ "$wine" = 1 ] && set_export PROTON_FSR4_UPGRADE 0
         ;;
-    on|force|1)
+    on|1)
+        if [ "$wine" = 1 ]; then
+            if [ -n "$proxy" ]; then
+                log "fsr4: skipping PROTON_FSR4_UPGRADE=1 (proxy '${proxy}' detected -> OptiScaler owns the upscaler; use --fsr4=force to override)"
+                if [ -n "${PROTON_FSR4_UPGRADE:-}" ] && [ "${PROTON_FSR4_UPGRADE}" != 0 ]; then
+                    set_export PROTON_FSR4_UPGRADE 0
+                fi
+            else
+                set_export PROTON_FSR4_UPGRADE 1
+            fi
+        fi
+        ;;
+    force)
         if [ "$wine" = 1 ]; then
             set_export PROTON_FSR4_UPGRADE 1
             if [ -n "$proxy" ]; then
-                note "warning: --fsr4=${fsr4} with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
+                note "warning: --fsr4=force with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
             fi
         fi
         ;;
     *)
         if [[ "$fsr4" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
             if [ "$wine" = 1 ]; then
-                set_export PROTON_FSR4_UPGRADE "$fsr4"
                 if [ -n "$proxy" ]; then
-                    note "warning: --fsr4=${fsr4} with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
+                    log "fsr4: skipping PROTON_FSR4_UPGRADE=${fsr4} (proxy '${proxy}' detected -> OptiScaler owns the upscaler; use --fsr4=force to override)"
+                    if [ -n "${PROTON_FSR4_UPGRADE:-}" ] && [ "${PROTON_FSR4_UPGRADE}" != 0 ]; then
+                        set_export PROTON_FSR4_UPGRADE 0
+                    fi
+                else
+                    set_export PROTON_FSR4_UPGRADE "$fsr4"
                 fi
             fi
         else
@@ -1294,20 +1312,22 @@ case "$fsr3" in
     off|0|"") ;;
     on|1)
         if [ "$wine" = 1 ]; then
-            set_export PROTON_FFX3_UPGRADE 1
-            set_export PROTON_FSR3_UPGRADE 1
             if [ -n "$proxy" ]; then
-                note "warning: --fsr3=${fsr3} with proxy '${proxy}': Proton FSR3 upgrade and OptiScaler compete for the upscaler"
+                log "fsr3: skipping PROTON_FFX3/FSR3_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+            else
+                set_export PROTON_FFX3_UPGRADE 1
+                set_export PROTON_FSR3_UPGRADE 1
             fi
         fi
         ;;
     *)
         if [[ "$fsr3" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
             if [ "$wine" = 1 ]; then
-                set_export PROTON_FFX3_UPGRADE "$fsr3"
-                set_export PROTON_FSR3_UPGRADE "$fsr3"
                 if [ -n "$proxy" ]; then
-                    note "warning: --fsr3=${fsr3} with proxy '${proxy}': Proton FSR3 upgrade and OptiScaler compete for the upscaler"
+                    log "fsr3: skipping PROTON_FFX3/FSR3_UPGRADE=${fsr3} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+                else
+                    set_export PROTON_FFX3_UPGRADE "$fsr3"
+                    set_export PROTON_FSR3_UPGRADE "$fsr3"
                 fi
             fi
         else
@@ -1320,18 +1340,20 @@ case "$xess" in
     off|0|"") ;;
     on|1)
         if [ "$wine" = 1 ]; then
-            set_export PROTON_XESS_UPGRADE 1
             if [ -n "$proxy" ]; then
-                note "warning: --xess=${xess} with proxy '${proxy}': Proton XeSS upgrade and OptiScaler compete for the upscaler"
+                log "xess: skipping PROTON_XESS_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+            else
+                set_export PROTON_XESS_UPGRADE 1
             fi
         fi
         ;;
     *)
         if [[ "$xess" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
             if [ "$wine" = 1 ]; then
-                set_export PROTON_XESS_UPGRADE "$xess"
                 if [ -n "$proxy" ]; then
-                    note "warning: --xess=${xess} with proxy '${proxy}': Proton XeSS upgrade and OptiScaler compete for the upscaler"
+                    log "xess: skipping PROTON_XESS_UPGRADE=${xess} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+                else
+                    set_export PROTON_XESS_UPGRADE "$xess"
                 fi
             fi
         else
@@ -1344,18 +1366,20 @@ case "$dlss" in
     off|0|"") ;;
     on|1)
         if [ "$wine" = 1 ]; then
-            set_export PROTON_DLSS_UPGRADE 1
             if [ -n "$proxy" ]; then
-                note "warning: --dlss=${dlss} with proxy '${proxy}': Proton DLSS upgrade and OptiScaler compete for the upscaler"
+                log "dlss: skipping PROTON_DLSS_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+            else
+                set_export PROTON_DLSS_UPGRADE 1
             fi
         fi
         ;;
     *)
         if [[ "$dlss" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
             if [ "$wine" = 1 ]; then
-                set_export PROTON_DLSS_UPGRADE "$dlss"
                 if [ -n "$proxy" ]; then
-                    note "warning: --dlss=${dlss} with proxy '${proxy}': Proton DLSS upgrade and OptiScaler compete for the upscaler"
+                    log "dlss: skipping PROTON_DLSS_UPGRADE=${dlss} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
+                else
+                    set_export PROTON_DLSS_UPGRADE "$dlss"
                 fi
             fi
         else

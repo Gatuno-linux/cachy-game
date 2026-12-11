@@ -218,6 +218,17 @@ assert_contains "conf-fsr4-hud" "$out" "PROTON_FSR4_INDICATOR=1"
 assert_contains "conf-xess" "$out" "PROTON_XESS_UPGRADE=1"
 rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
 
+# Auto-yield to OptiScaler proxy when fsr4=on / version / fsr3 / xess / dlss, vs fsr4=force override
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --proxy=dxgi --fsr4=on --fsr3=on --xess=on --dlss=on -- "$FAKE_GAME/TestGame.exe")
+assert_not_contains "yield-fsr4-on" "$out" "PROTON_FSR4_UPGRADE=1"
+assert_not_contains "yield-fsr3-on" "$out" "PROTON_FFX3_UPGRADE=1"
+assert_not_contains "yield-xess-on" "$out" "PROTON_XESS_UPGRADE=1"
+assert_not_contains "yield-dlss-on" "$out" "PROTON_DLSS_UPGRADE=1"
+assert_contains "yield-keeps-proxy" "$out" 'WINEDLLOVERRIDES="dxgi=n,b"'
+
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --proxy=dxgi --fsr4=force -- "$FAKE_GAME/TestGame.exe" 2>/dev/null)
+assert_contains "force-fsr4-with-proxy" "$out" "PROTON_FSR4_UPGRADE=1"
+
 # 13. Sanity error checks
 assert_fails "err-unexpanded-command" run_cg "$SCRIPT" --dry-run -- %command%
 assert_fails "err-recursive-call" run_cg "$SCRIPT" --dry-run -- cachy-game /bin/true
