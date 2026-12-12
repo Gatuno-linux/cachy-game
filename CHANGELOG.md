@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.3] - 2026-12-12
+### Added
+- Native **Umbriel** compositor support in display auto-detection (`umbriel outputs`, gated by `UMBRIEL_SOCKET`): prefers the focused output, honors `--output=<connector>`, and ignores outputs reported as `Enabled: no` / `Power: off`. Covered by new tests.
+
 ## [2.1.2] - 2026-12-11
 ### Fixed
 - Native Linux launches under `cachy-wayland` / `--wayland` now export **both** `SDL_VIDEODRIVER=wayland` (SDL2) and `SDL_VIDEO_DRIVER=wayland` (SDL3), ensuring modern SDL3 native games and recomps use native Wayland instead of falling back to XWayland.

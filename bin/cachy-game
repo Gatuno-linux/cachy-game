@@ -13,7 +13,7 @@
 #       DETECTION IS stat(2) ONLY - it never opens, reads, hashes, copies or
 #       modifies OptiScaler files.
 #    3. Auto-detect the active monitor's resolution and refresh rate across
-#       KDE Plasma, Hyprland, Niri, Sway/wlroots, X11/XWayland, and DRM sysfs,
+#       KDE Plasma, Hyprland, Niri, Umbriel, Sway/wlroots, X11/XWayland, and DRM sysfs,
 #       applying a VRR-friendly gamescope sweet spot out of the box.
 #    4. Wrap cleanly with CachyOS `game-performance` (skipped gracefully when
 #       falcond is active or on non-CachyOS distros) and prevent classic
@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='2.1.2'
+VERSION='2.1.3'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -86,6 +86,42 @@ detect_display() {
     local _w _h _hz _f _st _m
 
     DET_W=0; DET_H=0; DET_HZ=0; DET_OUTPUT=''; DET_SOURCE=''
+
+    # 0. Umbriel (umbriel outputs; prefer focused output when --output is unset)
+    if [ -n "${UMBRIEL_SOCKET:-}" ] && command -v umbriel >/dev/null 2>&1; then
+        local _u_focused=0 _u_has_focused=0 _u_on=1
+        out_name=''; cur_match=0
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^([^[:space:]]+)[[:space:]]+\" ]]; then
+                out_name="${BASH_REMATCH[1]}"
+                _u_focused=0; _u_on=1
+                cur_match=0
+                [ -n "$pref_out" ] && [ "${out_name,,}" = "${pref_out,,}" ] && cur_match=1
+            elif [[ "$line" =~ ^[[:space:]]+Enabled:[[:space:]]*no ]] || [[ "$line" =~ ^[[:space:]]+Power:[[:space:]]*off ]]; then
+                _u_on=0
+            elif [[ "$line" =~ ^[[:space:]]+Focused:[[:space:]]*yes ]]; then
+                _u_focused=1
+            elif [[ "$line" =~ ^[[:space:]]+([0-9]+)x([0-9]+)[[:space:]]*@[[:space:]]*([0-9]+(\.[0-9]+)?)[[:space:]]*Hz[[:space:]]*\(.*current.*\) ]]; then
+                _w="${BASH_REMATCH[1]}"; _h="${BASH_REMATCH[2]}"
+                round_hz "${BASH_REMATCH[3]}" && _hz="$REPLY" || _hz=0
+                if [ "$_u_on" = 0 ]; then
+                    :  # disabled / powered-off output: never a candidate
+                elif [ "$cur_match" = 1 ]; then
+                    DET_W=$_w; DET_H=$_h; DET_HZ=$_hz; DET_OUTPUT="$out_name"; DET_SOURCE='umbriel'
+                    return 0
+                elif [ "$_u_focused" = 1 ] && [ "$_u_has_focused" = 0 ]; then
+                    _u_has_focused=1
+                    cand_w=$_w; cand_h=$_h; cand_hz=$_hz; cand_out="$out_name"
+                elif [ "$cand_w" -eq 0 ]; then
+                    cand_w=$_w; cand_h=$_h; cand_hz=$_hz; cand_out="$out_name"
+                fi
+            fi
+        done < <(umbriel outputs 2>/dev/null || true)
+        if [ "$cand_w" -gt 0 ]; then
+            DET_W=$cand_w; DET_H=$cand_h; DET_HZ=$cand_hz; DET_OUTPUT="$cand_out"; DET_SOURCE='umbriel'
+            return 0
+        fi
+    fi
 
     # 1. Niri (prefer focused output on multi-monitor setups when --output is unset)
     if [ -n "${NIRI_SOCKET:-}" ] && command -v niri >/dev/null 2>&1; then
@@ -415,8 +451,8 @@ USAGE
 WHAT IT DOES
   * wraps with CachyOS `game-performance` when available (skipped automatically
     if falcond is active, --no-game-performance is passed, or on non-CachyOS)
-  * auto-detects monitor resolution & refresh rate (Niri, Hyprland, KDE Plasma,
-    wlr-randr, xrandr, DRM sysfs) and computes a VRR-safe gamescope FPS cap
+  * auto-detects monitor resolution & refresh rate (Umbriel, Niri, Hyprland,
+    KDE Plasma, wlr-randr, xrandr, DRM sysfs) and computes a VRR-safe gamescope FPS cap
   * launches gamescope with -W/-H -r -o -f [--rt] --adaptive-sync
     --force-grab-cursor --mangoapp -- (use --no-gamescope to opt out)
   * detects OptiScaler proxy DLLs next to the game .exe using stat(2) only

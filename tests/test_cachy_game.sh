@@ -90,6 +90,41 @@ assert_contains "autodetect-niri-res" "$out" "-W 2560 -H 1440"
 assert_contains "autodetect-niri-vrr" "$out" "-r 159"
 rm -f "$MOCK_BIN/niri"
 
+# 3b. Display auto-detect: Umbriel (disabled output skipped, focused preferred, --output honored)
+cat >"$MOCK_BIN/umbriel" <<'EOF'
+#!/usr/bin/env bash
+cat <<'OUT'
+HDMI-A-1 "Disabled Panel (HDMI-A-1)"
+  Enabled: no
+  Power: off
+  Focused: no
+  Modes:
+    3840x2160 @ 60.000 Hz (current)
+DP-1 "Side Monitor (DP-1)"
+  Enabled: yes
+  Power: on
+  Focused: no
+  Modes:
+    1920x1080 @ 60.000 Hz (current)
+DP-2 "Main Monitor (DP-2)"
+  Enabled: yes
+  Power: on
+  Focused: yes
+  Modes:
+    2560x1440 @ 179.999 Hz
+    2560x1440 @ 164.958 Hz (current)
+OUT
+EOF
+chmod +x "$MOCK_BIN/umbriel"
+out=$(run_cg env UMBRIEL_SOCKET=/tmp/fake.sock "$SCRIPT" --dry-run -- "$FAKE_GAME/TestGame.exe")
+assert_contains "autodetect-umbriel-focused-res" "$out" "-W 2560 -H 1440"
+assert_contains "autodetect-umbriel-vrr" "$out" "-r 159"
+out=$(run_cg env UMBRIEL_SOCKET=/tmp/fake.sock "$SCRIPT" --dry-run --output=DP-1 -- "$FAKE_GAME/TestGame.exe")
+assert_contains "autodetect-umbriel-output-pref" "$out" "-W 1920 -H 1080"
+out=$(run_cg env UMBRIEL_SOCKET=/tmp/fake.sock "$SCRIPT" --dry-run --output=HDMI-A-1 -- "$FAKE_GAME/TestGame.exe")
+assert_not_contains "autodetect-umbriel-disabled-skipped" "$out" "-W 3840"
+rm -f "$MOCK_BIN/umbriel"
+
 # 4. Display auto-detect: KDE Plasma kscreen-doctor (3440x1440@175* -> VRR cap 168)
 cat >"$MOCK_BIN/kscreen-doctor" <<'EOF'
 #!/usr/bin/env bash

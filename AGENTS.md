@@ -14,7 +14,7 @@
 ```bash
 bash -n bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
 shellcheck -S warning bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
-bash tests/test_cachy_game.sh          # 75 passed, 0 failed
+bash tests/test_cachy_game.sh          # 79 passed, 0 failed
 ./install.sh                            # ~/.local/bin + ~/.config/cachy-game
 ./uninstall.sh
 ./bin/cachy-game --status
