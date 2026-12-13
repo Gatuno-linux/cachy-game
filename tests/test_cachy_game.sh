@@ -323,14 +323,24 @@ mkdir -p "$d_case"
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$d_case/Game.exe")
 assert_contains "case-insensitive-dll" "$out" 'WINEDLLOVERRIDES="dxgi=n,b"'
 
+# Use a named Wine stand-in. A filename argument alone cannot identify Wine.
+cat >"$MOCK_BIN/wine" <<'EOF'
+#!/usr/bin/env bash
+case "$2" in
+    xess) printf '%s' "${PROTON_XESS_UPGRADE:-0}" ;;
+    log) printf '%s' "${PROTON_LOG:-0}" ;;
+esac
+EOF
+chmod +x "$MOCK_BIN/wine"
+
 # --env upscaler and inherited PROTON_XESS_UPGRADE neutralized with proxy
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --env=PROTON_FSR4_UPGRADE=1 -- "$d_case/Game.exe")
 assert_not_contains "env-fsr4-yields-to-proxy" "$out" "PROTON_FSR4_UPGRADE=1"
-out=$(run_cg env PROTON_XESS_UPGRADE=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance -- /usr/bin/bash -c 'printf "%s" "${PROTON_XESS_UPGRADE:-0}"' "$d_case/Game.exe")
+out=$(run_cg env PROTON_XESS_UPGRADE=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance -- wine "$d_case/Game.exe" xess)
 assert_eq "inherited-xess-cleared" "$out" "0"
 
 # Explicit --no-proton-log unsets inherited PROTON_LOG=1
-out=$(run_cg env PROTON_LOG=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance --no-proton-log -- /usr/bin/bash -c 'printf "%s" "${PROTON_LOG:-0}"' "$d_case/Game.exe")
+out=$(run_cg env PROTON_LOG=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance --no-proton-log -- wine "$d_case/Game.exe" log)
 assert_eq "explicit-no-proton-log-unsets" "$out" "0"
 
 # Literal args after app are preserved (mangohud / gamescope not treated as wrappers)
@@ -387,6 +397,82 @@ out=$(run_cg "$SCRIPT" --res=1920x1080 --fps=60 --no-game-performance -- "$FAKE_
 assert_eq "coredump-preserved-default" "$out" "$_prev_ulim"
 out=$(run_cg "$SCRIPT" --res=1920x1080 --fps=60 --no-game-performance --no-coredump -- "$FAKE_GAME/TestGame.exe")
 assert_eq "coredump-clamped-optin" "$out" "0"
+
+# 15. v3.2.2: test the actual argv and environment as well as formatted previews.
+audit_dir="$TMP_ROOT/audit game"
+mkdir -p "$audit_dir/sub"
+game="$audit_dir/Audit.exe"
+touch "$game" "$audit_dir/sub/Game.exe"
+audit_conf="$FAKE_HOME/.config/cachy-game/games.conf"
+echo '* fps=158 fsr4=on' >"$audit_conf"
+preview() {
+    run_cg "$SCRIPT" --dry-run --no-game-performance --res=2560x1440 "$@"
+}
+out=$(preview --env=PROTON_FSR4_UPGRADE=4.1.1 -- "$game")
+assert_contains "cli-env-over-star" "$out" 'PROTON_FSR4_UPGRADE=4.1.1'
+out=$(preview --fsr4=4.1.1 -- "$game")
+assert_contains "cli-flag-over-star" "$out" 'PROTON_FSR4_UPGRADE=4.1.1'
+out=$(preview --env=PROTON_FSR4_UPGRADE=1 --fsr4=off -- "$game")
+assert_contains "explicit-off-wins-tie" "$out" 'PROTON_FSR4_UPGRADE=0'
+for opt in -w --wait -fw; do
+    out=$(preview -- setsid "$opt" gamescope -- /bin/true)
+    assert_eq "setsid-$opt" "$out" "setsid $opt gamescope -- /bin/true"
+done
+out=$(preview -- env -u LANG gamescope -- /bin/true)
+assert_eq "env-unset" "$out" 'env -u LANG gamescope -- /bin/true'
+out=$(preview -- reaper SteamLaunch AppId=42 -- steam-launch-wrapper -- gamescope -- /bin/true)
+assert_eq "steam-prefix" "$out" 'reaper SteamLaunch AppId=42 -- steam-launch-wrapper -- gamescope -- /bin/true'
+out=$(run_cg "$SCRIPT" --no-game-performance --no-gamescope --hud=off -- mangohud --dlsym /usr/bin/printf '%s' 'a b')
+assert_eq "strip-dlsym" "$out" "a b"
+out=$(preview -- env MANGOHUD=1 LANG=C /bin/true)
+assert_not_contains "inline-hud" "$out" 'MANGOHUD=1'
+assert_contains "keep-other-env" "$out" 'env LANG=C /bin/true'
+out=$(preview -- /usr/bin/printf '%s' "$game")
+assert_not_contains "native-exe-argument" "$out" 'PROTON_'
+out=$(preview --gamescope-args='-r 60 -o 30 --nested-refresh=80 -o20 --sharpness 3' -- "$game")
+assert_contains "managed-rate" "$out" '-r 158 -o 60'
+assert_not_contains "no-second-rate" "$out" '-r 60'
+assert_not_contains "no-second-idle" "$out" '-o 30'
+assert_not_contains "no-long-rate" "$out" '--nested-refresh'
+assert_not_contains "no-inline-rate" "$out" '-o20'
+assert_contains "keep-unmanaged" "$out" '--sharpness 3'
+out=$(preview --adaptive-sync=off --gamescope-args=--adaptive-sync -- "$game")
+assert_not_contains "explicit-no-vrr" "$out" '--adaptive-sync'
+out=$(preview --gamescope-args='-W 800 -H600 --nested-height=400 --nested-width 640' -- env -- MANGOHUD=1 /bin/true)
+assert_not_contains "env-after-separator" "$out" 'MANGOHUD=1'
+assert_not_contains "managed-width" "$out" '-W 800'
+assert_not_contains "managed-height" "$out" '-H600'
+assert_not_contains "managed-render" "$out" '--nested-'
+assert_fails "missing-extra-rate" preview --gamescope-args=-r -- "$game"
+for dll in dxgi winmm version dbghelp d3d12 wininet winhttp; do
+    touch "$audit_dir/${dll^^}.DlL"
+    out=$(preview -- "$game")
+    assert_contains "mixed-case-$dll" "$out" "WINEDLLOVERRIDES=\"${dll}=n,b\""
+    rm -f "$audit_dir/${dll^^}.DlL"
+done
+touch -d @1700000000.1 "$audit_dir/dxgi.dll"
+touch -d @1700000000.9 "$audit_dir/winmm.dll"
+out=$(preview -- "$game")
+assert_contains "fractional-mtime" "$out" 'WINEDLLOVERRIDES="winmm=n,b"'
+touch -d @1700000002 "$audit_dir/dxgi.dll"
+out=$(preview -- "$game")
+assert_contains "whole-second-mtime" "$out" 'WINEDLLOVERRIDES="dxgi=n,b"'
+out=$(preview --env=PROTON_FSR4_UPGRADE=1 -- "$game")
+assert_contains "proxy-over-env" "$out" 'PROTON_FSR4_UPGRADE=0'
+out=$(preview --fsr4=force -- "$game" 2>/dev/null)
+assert_contains "force-proxy" "$out" 'PROTON_FSR4_UPGRADE=1'
+out=$(preview --proxy=off -- "$game")
+assert_contains "proxy-off" "$out" 'PROTON_FSR4_UPGRADE=1'
+touch -d @1600000000 "$audit_dir/sub/version.dll"
+out=$(run_cg env STEAM_COMPAT_INSTALL_PATH="$audit_dir" "$SCRIPT" --dry-run --res=2560x1440 -- "$audit_dir/sub/Game.exe")
+assert_contains "directory-priority" "$out" 'WINEDLLOVERRIDES="version=n,b"'
+echo 'audit env=PROTON_FSR4_UPGRADE=4.1.2' >>"$audit_conf"
+out=$(preview --proxy=off -- "$game")
+assert_contains "specific-env-over-global" "$out" 'PROTON_FSR4_UPGRADE=4.1.2'
+out=$(run_cg env CACHY_FSR4=4.1.3 "$SCRIPT" --proxy=off --dry-run --res=2560x1440 -- "$game")
+assert_contains "cachy-over-specific-env" "$out" 'PROTON_FSR4_UPGRADE=4.1.3'
+out=$(run_cg env CACHY_FSR4=4.1.3 "$SCRIPT" --proxy=off --env=PROTON_FSR4_UPGRADE=4.1.4 --dry-run --res=2560x1440 -- "$game")
+assert_contains "cli-env-over-cachy" "$out" 'PROTON_FSR4_UPGRADE=4.1.4'
 
 printf 'Tests complete: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

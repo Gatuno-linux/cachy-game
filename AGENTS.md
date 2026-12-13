@@ -9,12 +9,12 @@
 - `cachy-wayland` é symlink para `cachy-game`; `--wayland` ativa o caminho Wayland nativo.
 - `config/games.conf.example` documenta a sintaxe; a instalação copia para `~/.config/cachy-game/games.conf` somente se não existir.
 
-## Comandos (verificados em 2026-12-12)
+## Comandos (verificados em 2026-12-13)
 
 ```bash
 for f in bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh; do bash -n "$f"; done
 shellcheck -S warning bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
-bash tests/test_cachy_game.sh          # 109 passed, 0 failed
+bash tests/test_cachy_game.sh          # 149 passed, 0 failed
 ./install.sh                            # ~/.local/bin + ~/.config/cachy-game
 ./uninstall.sh
 ./bin/cachy-game --status
@@ -30,6 +30,8 @@ bash tests/test_cachy_game.sh          # 109 passed, 0 failed
 3. Mudança visível ao usuário: atualize `CHANGELOG.md` e, se necessário, `README.md` e `config/games.conf.example`.
 4. Release/versão: `VERSION` em `bin/cachy-game`, `pkgver` em `packaging/PKGBUILD` e o topo do `CHANGELOG.md` devem casar; a tag `vX.Y.Z` é a usada pelo PKGBUILD.
 5. `git status` deve mostrar apenas o que você tocou; não reverta mudanças locais pré-existentes sem pedir.
+
+Para gerar o arquivo da release, execute `packaging/source-archive.sh` com saída redirecionada, atualize o SHA-256 do PKGBUILD e publique o arquivo junto da tag.
 
 ## Regras técnicas que não podem quebrar
 

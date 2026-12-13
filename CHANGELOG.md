@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.2] - 2026-12-13
+
+### Fixed
+- Resolve Proton upscaler options by source before enforcing OptiScaler guards. A CLI version pin supplied through `--env` now overrides a global `fsr4=on`.
+- Parse command prefixes once. Recognize `setsid -w`, `--wait`, Steam and env prefixes, remove managed `mangohud --dlsym` together, and preserve native application arguments ending in .exe.
+- Remove conflicting inline MANGOHUD assignments and keep managed Gamescope settings unique, including explicit off and zero values.
+- Compare proxy timestamps with Bash `-nt`, retaining subsecond precision and executable-directory priority.
+
+### Packaging and tests
+- The Arch recipe verifies a reproducible release asset with SHA-256. Run `packaging/source-archive.sh` from a clean checkout to reproduce it on stdout.
+- Added regression coverage for launcher prefixes, actual child environments, option priority, mixed-case proxies, and fractional timestamps. The core limit remains inherited unless `--no-coredump` is requested.
+
 ## [3.2.1] - 2026-12-13
 ### Fixed
 - **Case-insensitive proxy DLL detection:** `stat(2)`-only detection now matches any filename/extension casing (e.g., `DXGI.DLL`, `DxGi.DlL`), preserving directory priority and newest `mtime` selection.

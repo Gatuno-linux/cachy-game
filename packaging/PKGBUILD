@@ -1,6 +1,6 @@
 # Maintainer: Gatuno-linux
 pkgname=cachy-game
-pkgver=3.2.1
+pkgver=3.2.2
 pkgrel=1
 pkgdesc='Single launch-option wrapper for CachyOS/Linux gaming (gamescope, OptiScaler auto-detect, game-performance, MangoHud)'
 arch=('any')
@@ -12,8 +12,8 @@ optdepends=(
     'gamescope: micro-compositor for resolution, VRR, HDR and framerate control'
     'mangohud: performance overlay (mangoapp inside gamescope, mangohud outside)'
 )
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('bb46c7d995ded7a9fe2ed77f84ce61cf64442a6ef52326d52c4905ede5be3c1e')
 
 package() {
     cd "$pkgname-$pkgver"

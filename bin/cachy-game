@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='3.2.1'
+VERSION='3.2.2'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -344,7 +344,7 @@ adaptive="${CACHY_ADAPTIVE_SYNC:-on}"           # on|off  (--adaptive-sync)
 vk="${CACHY_VK:-}"                              # ""|radv|amdvlk|nvidia|intel|anv
 gl="${CACHY_GL:-}"                              # ""|mesa|zink
 wayland="${CACHY_WAYLAND:-0}"                   # 1 -> PROTON_ENABLE_WAYLAND=1
-extra_env="${CACHY_EXTRA_ENV:-}"                # "VAR=1 VAR2=2"
+extra_env=''                # "VAR=1 VAR2=2"
 extra_gs="${CACHY_GAMESCOPE_ARGS:-}"            # extra gamescope flags
 detect="${CACHY_DETECT:-1}"                     # 0 -> never stat the game folder
 dry_run="${CACHY_DRY_RUN:-0}"
@@ -387,7 +387,7 @@ case "$invoked_as" in
         fi
         ;;
 esac
-cfg_env=''                                     # env entries coming from games.conf
+star_env=''; spec_env=''
 
 # Names the launcher owns: overriding them from a launch option/env breaks
 # runtime discovery (umu-run/proton/Steam) instead of tuning the game.
@@ -535,7 +535,7 @@ OPTIONS
                             gamescope is also enabled)
   --env="VAR=1 VAR2=2"      extra environment variables (repeatable; in Faugus
                             always use --env="..." with '=')
-  --gamescope-args "..."    extra gamescope flags (repeatable)
+  --gamescope-args "..."    extra flags (managed rates, sizes and HUD use dedicated options)
   --dry-run, -n             print the final command instead of running it
   --explain, -v             also print decision log to stderr
   --status                  show gaming environment summary and exit
@@ -686,6 +686,12 @@ status() {
 
 # ------------------------------------------------------------------ parsing --
 tail=()
+# Rank explicit choices independently of the order of environment application.
+# global=1, game=2, CACHY_*=3, CLI=4. Dedicated options win ties.
+declare -A up_rank=(
+    [fsr4]=$((3 * fsr4_set)) [fsr3]=$((3 * fsr3_set))
+    [xess]=$((3 * xess_set)) [dlss]=$((3 * dlss_set))
+)
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -739,17 +745,17 @@ while [ $# -gt 0 ]; do
         --proton-log)    proton_log=on; proton_log_set=1; shift ;;
         --no-proton-log) proton_log=off; proton_log_set=1; shift ;;
         --proton-log=*)  norm_onoff "${1#*=}" || die "invalid --proton-log '${1#*=}' (expected on|off)"; proton_log=$REPLY; proton_log_set=1; shift ;;
-        --fsr4=*)    fsr4="${1#*=}"; fsr4_set=1; shift ;;
-        --fsr4)      [ $# -ge 2 ] || die "--fsr4 needs a value"; fsr4="$2"; fsr4_set=1; shift 2 ;;
+        --fsr4=*)    fsr4="${1#*=}"; fsr4_set=1; up_rank[fsr4]=4; shift ;;
+        --fsr4)      [ $# -ge 2 ] || die "--fsr4 needs a value"; fsr4="$2"; fsr4_set=1; up_rank[fsr4]=4; shift 2 ;;
         --fsr4-hud)  fsr4_hud=on; fsr4_hud_set=1; shift ;;
         --no-fsr4-hud) fsr4_hud=off; fsr4_hud_set=1; shift ;;
         --fsr4-hud=*) norm_onoff "${1#*=}" || die "invalid --fsr4-hud '${1#*=}' (expected on|off)"; fsr4_hud=$REPLY; fsr4_hud_set=1; shift ;;
-        --fsr3=*)    fsr3="${1#*=}"; fsr3_set=1; shift ;;
-        --fsr3)      [ $# -ge 2 ] || die "--fsr3 needs a value"; fsr3="$2"; fsr3_set=1; shift 2 ;;
-        --xess=*)    xess="${1#*=}"; xess_set=1; shift ;;
-        --xess)      [ $# -ge 2 ] || die "--xess needs a value"; xess="$2"; xess_set=1; shift 2 ;;
-        --dlss=*)    dlss="${1#*=}"; dlss_set=1; shift ;;
-        --dlss)      [ $# -ge 2 ] || die "--dlss needs a value"; dlss="$2"; dlss_set=1; shift 2 ;;
+        --fsr3=*)    fsr3="${1#*=}"; fsr3_set=1; up_rank[fsr3]=4; shift ;;
+        --fsr3)      [ $# -ge 2 ] || die "--fsr3 needs a value"; fsr3="$2"; fsr3_set=1; up_rank[fsr3]=4; shift 2 ;;
+        --xess=*)    xess="${1#*=}"; xess_set=1; up_rank[xess]=4; shift ;;
+        --xess)      [ $# -ge 2 ] || die "--xess needs a value"; xess="$2"; xess_set=1; up_rank[xess]=4; shift 2 ;;
+        --dlss=*)    dlss="${1#*=}"; dlss_set=1; up_rank[dlss]=4; shift ;;
+        --dlss)      [ $# -ge 2 ] || die "--dlss needs a value"; dlss="$2"; dlss_set=1; up_rank[dlss]=4; shift 2 ;;
         --proton-upscalers=*) proton_upscalers="${1#*=}"; shift ;;
         --proton-upscalers)   [ $# -ge 2 ] || die "--proton-upscalers needs a value"; proton_upscalers="$2"; shift 2 ;;
         --clean-preload) clean_preload=1; shift ;;
@@ -823,74 +829,86 @@ case "${STEAM_COMPAT_TOOL_PATHS:-}" in
     *Proton*|*proton*) wine=1 ;;
 esac
 
-# Scan tail recognizing executables only in command positions (not literal args
-# passed to the final application).
+# Classify each prefix token once. Later cleanup uses the same positions, after
+# per-game rules have decided which wrappers are managed.
 has_gamescope=0
 tail_appid=''
-_cmd_pos=1
-_expect_dd=0
-_after_app=0
-_in_env=0
-_skip_env_arg=0
-for t in "${tail[@]}"; do
-    case "$t" in
-        AppId=[0-9]*) tail_appid="${t#AppId=}"; [ "$launcher" = other ] && launcher='steam' ;;
-    esac
-    case "${t,,}" in
-        *.exe|*.exe\"|*.bat|*.bat\"|*.msi|*.msi\") wine=1 ;;
-    esac
-    [ "$_after_app" = 1 ] && continue
-    if [ "$_skip_env_arg" = 1 ]; then
-        _skip_env_arg=0
-        continue
-    fi
-    if [ "$_cmd_pos" = 0 ]; then
-        if [ "$_expect_dd" = 1 ] && [ "$t" = '--' ]; then
-            _cmd_pos=1
-            _expect_dd=0
-        fi
-        continue
-    fi
-    if [ "$_in_env" = 1 ]; then
-        case "$t" in
-            --) _in_env=0; continue ;;
-            -u|-C|-S|--unset|--chdir|--split-string) _skip_env_arg=1; continue ;;
-            -*) continue ;;
-            *=*) continue ;;
-            *) _in_env=0 ;;
+roles=()
+app_index=0
+parse_prefix() {
+    local i t state='command' skip=0 name
+    for i in "${!tail[@]}"; do
+        t=${tail[i]}
+        if (( skip )); then skip=0; continue; fi
+        case "$state" in
+            steam|gamescope)
+                if [[ $state == steam && $t =~ ^AppId=([0-9]+)$ ]]; then
+                    tail_appid=${BASH_REMATCH[1]}
+                    [ "$launcher" = other ] && launcher=steam
+                fi
+                [[ $t == -- ]] && state='command'
+                continue ;;
+            env_assignments)
+                case "$t" in
+                    MANGOHUD=*) roles[i]=hud_env; continue ;;
+                    *=*) continue ;;
+                esac ;;
+            env)
+                case "$t" in
+                    --) state=env_assignments; continue ;;
+                    -u|-C|-S|--unset|--chdir|--split-string) skip=1; continue ;;
+                    -*) continue ;;
+                    MANGOHUD=*) roles[i]=hud_env; continue ;;
+                    *=*) continue ;;
+                esac ;;
+            setsid)
+                case "$t" in
+                    --) state='command'; continue ;;
+                    --wait|--fork|--ctty) continue ;;
+                esac
+                [[ $t =~ ^-[cfw]+$ ]] && continue ;;
+            mangohud)
+                if [[ $t == --dlsym ]]; then roles[i]=mangohud; state='command'; continue; fi ;;
         esac
-    fi
-    case "$t" in
-        [A-Za-z_][A-Za-z0-9_]*=*) continue ;;
-    esac
-    case "${t##*/}" in
-        cachy-game|cachy-game-wayland|cachy-wayland)
-            die "recursive call to $PROG detected in the command line" ;;
-        env)
-            _in_env=1 ;;
-        mangohud|gamemoderun|falcon|game-performance|prime-run|obs-gamecapture|nohup|setsid)
-            ;;
-        gamescope)
-            has_gamescope=1
-            _cmd_pos=0; _expect_dd=1 ;;
-        reaper|steam-launch-wrapper|pressure-vessel-wrap|steam-runtime-launch-client|srt-bwrap|bwrap)
-            _cmd_pos=0; _expect_dd=1 ;;
-        wine|wine64|wine-preloader|proton)
-            wine=1
-            _after_app=1; _cmd_pos=0 ;;
-        umu-run|umu_run)
-            [ "$native_runtime" != 1 ] && wine=1
-            _after_app=1; _cmd_pos=0 ;;
-        *)
-            _after_app=1; _cmd_pos=0 ;;
-    esac
-done
-unset _cmd_pos _expect_dd _after_app _in_env _skip_env_arg
+        state='command'
+        name=${t##*/}
+        case "$name" in
+            cachy-game|cachy-game-wayland|cachy-wayland)
+                die "recursive call to $PROG detected in the command line" ;;
+            env|setsid) state=$name ;;
+            mangohud) roles[i]=mangohud; state=mangohud ;;
+            gamemoderun|falcon|game-performance) roles[i]=$name ;;
+            prime-run|obs-gamecapture|nohup) ;;
+            gamescope)
+                has_gamescope=1
+                app_index=$i
+                state=gamescope ;;
+            reaper|steam-launch-wrapper|pressure-vessel-wrap|steam-runtime-launch-client|srt-bwrap|bwrap|_v2-entry-point)
+                state=steam ;;
+            *) app_index=$i; return 0 ;;
+        esac
+    done
+    # Without -- the outer gamescope owns the rest of this command.
+    [[ $state == gamescope ]] && return 0
+    die "missing application after launcher prefix"
+}
+parse_prefix
+app=${tail[app_index]}
+# Native app arguments (including filenames ending in .exe) are opaque.
+candidates=("$app")
+case "${app##*/}" in
+    wine|wine64|wine-preloader|proton)
+        wine=1; candidates=("${tail[@]:app_index+1}") ;;
+    umu-run|umu_run)
+        if [ "$native_runtime" != 1 ]; then
+            wine=1; candidates=("${tail[@]:app_index+1}")
+        fi ;;
+esac
 appid_val="${SteamAppId:-$tail_appid}"
 
 # ------------------------------------------------- game dir / exe (stat only) -
 exe_path=''
-for t in "${tail[@]}"; do
+for t in "${candidates[@]}"; do
     case "$t" in
         -*) continue ;;
     esac
@@ -898,6 +916,7 @@ for t in "${tail[@]}"; do
         *.exe|*.exe\"|*.bat|*.bat\"|*.msi|*.msi\") ;;
         *) continue ;;
     esac
+    wine=1
     cand="${t%\"}"; cand="${cand#\"}"
     # Handle Windows paths (any Wine drive letter via dosdevices, plus Z:/C: fallbacks)
     case "$cand" in
@@ -939,10 +958,10 @@ if [ -n "${STEAM_COMPAT_INSTALL_PATH:-}" ] && [ -d "${STEAM_COMPAT_INSTALL_PATH}
         gamedirs+=("$_sc")
     fi
 fi
-if [ -z "$exe_path" ] && [ "$wine" = 0 ] && [ -f "${tail[0]}" ]; then
-    case "${tail[0]##*/}" in
+if [ -z "$exe_path" ] && [ "$wine" = 0 ] && [ -f "$app" ]; then
+    case "${app##*/}" in
         reaper|steam-launch-wrapper|_v2-entry-point) ;;
-        *) exe_path="${tail[0]}" ;;
+        *) exe_path="$app" ;;
     esac
 fi
 
@@ -964,7 +983,7 @@ fi
 [ -n "$exe_key" ]              && cfg_keys+=("$exe_key")
 
 apply_cfg_rest() {
-    local kv val _env_acc=''
+    local cfg_rank=$2 kv val _env_acc=''
     local -a kvs=()
     REPLY_ENV=''
     read -r -a kvs <<<"$1"
@@ -1053,7 +1072,7 @@ apply_cfg_rest() {
                 ;;
             fsr4=*)
                 if [ "$fsr4_set" != 1 ]; then
-                    if [[ "$val" =~ ^(auto|off|on|force|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr4="$val"; fsr4_set=1
+                    if [[ "$val" =~ ^(auto|off|on|force|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr4="$val"; fsr4_set=1; up_rank[fsr4]=$cfg_rank
                     else log "warn: invalid fsr4 value in games.conf: $kv"; fi
                 fi
                 ;;
@@ -1065,19 +1084,19 @@ apply_cfg_rest() {
                 ;;
             fsr3=*)
                 if [ "$fsr3_set" != 1 ]; then
-                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr3="$val"; fsr3_set=1
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr3="$val"; fsr3_set=1; up_rank[fsr3]=$cfg_rank
                     else log "warn: invalid fsr3 value in games.conf: $kv"; fi
                 fi
                 ;;
             xess=*)
                 if [ "$xess_set" != 1 ]; then
-                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then xess="$val"; xess_set=1
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then xess="$val"; xess_set=1; up_rank[xess]=$cfg_rank
                     else log "warn: invalid xess value in games.conf: $kv"; fi
                 fi
                 ;;
             dlss=*)
                 if [ "$dlss_set" != 1 ]; then
-                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then dlss="$val"; dlss_set=1
+                    if [[ "$val" =~ ^(off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then dlss="$val"; dlss_set=1; up_rank[dlss]=$cfg_rank
                     else log "warn: invalid dlss value in games.conf: $kv"; fi
                 fi
                 ;;
@@ -1170,19 +1189,14 @@ if [ -r "$CONF_FILE" ]; then
     done <"$CONF_FILE"
     spec_env=''; star_env=''
     if [ -n "$spec_hit" ]; then
-        apply_cfg_rest "$spec_rest"
+        apply_cfg_rest "$spec_rest" 2
         spec_env="$REPLY_ENV"
         cfg_hit="$spec_hit"
     fi
     if [ -n "$star_rest" ]; then
-        apply_cfg_rest "$star_rest"
+        apply_cfg_rest "$star_rest" 1
         star_env="$REPLY_ENV"
         if [ -n "$cfg_hit" ]; then cfg_hit="${cfg_hit} (+*)"; else cfg_hit='*'; fi
-    fi
-    if [ -n "$star_env" ] && [ -n "$spec_env" ]; then
-        cfg_env="${star_env} ${spec_env}"
-    else
-        cfg_env="${star_env}${spec_env}"
     fi
 fi
 
@@ -1291,22 +1305,26 @@ if [ "$proxy" = auto ] || [ "$proxy" = detect ]; then
         proxy=''
         log "detect: game directory not found -> no WINEDLLOVERRIDES (use --proxy=<name>)"
     else
-        best=''; best_t=-1; found=''; n_found=0; matched_dir=''
+        best=''; best_file=''; found=''; n_found=0; matched_dir=''
         _was_ncg=0; shopt -q nocaseglob && _was_ncg=1
         _was_ng=0;  shopt -q nullglob && _was_ng=1
         shopt -s nocaseglob nullglob
         for gd in "${gamedirs[@]}"; do
             for c in dxgi winmm version dbghelp d3d12 wininet winhttp; do
-                _c_best_t=-1
+                _candidate=''
                 for f in "$gd/$c."[d]ll; do
                     [ -f "$f" ] || continue
-                    mt=$(stat -c %Y -- "$f" 2>/dev/null || echo 0)
-                    if [ "$mt" -gt "$_c_best_t" ]; then _c_best_t=$mt; fi
+                    if [[ -z $_candidate || $f -nt $_candidate ]]; then
+                        _candidate=$f
+                    fi
                 done
-                if [ "$_c_best_t" -ge 0 ]; then
-                    found+="${c}(${_c_best_t}) "
+                if [[ -n $_candidate ]]; then
+                    found+="$c "
                     n_found=$((n_found + 1))
-                    if [ "$_c_best_t" -gt "$best_t" ]; then best_t=$_c_best_t; best="$c"; fi
+                    if [[ -z $best_file || $_candidate -nt $best_file ]]; then
+                        best_file=$_candidate
+                        best=$c
+                    fi
                 fi
             done
             if [ -n "$best" ]; then
@@ -1317,7 +1335,7 @@ if [ "$proxy" = auto ] || [ "$proxy" = detect ]; then
         done
         [ "$_was_ncg" = 0 ] && shopt -u nocaseglob
         [ "$_was_ng" = 0 ]  && shopt -u nullglob
-        unset _was_ncg _was_ng _c_best_t
+        unset _was_ncg _was_ng _candidate best_file
         detected_list="${found% }"
         if [ -n "$best" ]; then
             proxy="$best"
@@ -1415,7 +1433,7 @@ fi
 
 # Applies "NAME=value" tokens (games.conf env= first, then the CLI).
 apply_extra_env() {
-    local mode_err="${2:-warn}" kv name
+    local mode_err=$2 rank=$3 kv name family
     local -a kvs=()
     [ -n "${1:-}" ] || return 0
     read -r -a kvs <<<"$1"
@@ -1444,6 +1462,26 @@ apply_extra_env() {
                 continue
                 ;;
         esac
+        case "$name" in
+            PROTON_FSR4_UPGRADE) family=fsr4 ;;
+            PROTON_FFX3_UPGRADE|PROTON_FSR3_UPGRADE) family=fsr3 ;;
+            PROTON_XESS_UPGRADE) family=xess ;;
+            PROTON_DLSS_UPGRADE) family=dlss ;;
+            *) family='' ;;
+        esac
+        if [[ -n $family ]]; then
+            if (( rank <= up_rank[$family] )); then
+                log "guard: dedicated $family setting takes priority over $name"
+                continue
+            fi
+            # Keep the raw value. The proxy guards below still run.
+            case $family in
+                fsr4) fsr4=auto ;;
+                fsr3) fsr3=off ;;
+                xess) xess=off ;;
+                dlss) dlss=off ;;
+            esac
+        fi
         set_export "$name" "${kv#*=}"
     done
     return 0
@@ -1451,8 +1489,10 @@ apply_extra_env() {
 
 # Apply user/config env entries BEFORE upscaler guards and WINEDLLOVERRIDES
 # merge so proxy protections also cover --env / games.conf env= and parent env.
-apply_extra_env "$cfg_env" warn
-apply_extra_env "$extra_env" die
+apply_extra_env "$star_env" warn 1
+apply_extra_env "$spec_env" warn 2
+apply_extra_env "${CACHY_EXTRA_ENV:-}" die 3
+apply_extra_env "$extra_env" die 4
 
 # Guard against Proton-CachyOS/GE-Proton swapping/injecting its own upscalers
 # into the prefix when the user already ships a proxy next to the .exe.
@@ -1718,92 +1758,21 @@ falcond_active=0
 has_game_perf=0
 [ -x /usr/bin/game-performance ] && has_game_perf=1
 
-# Strip wrappers that must not appear duplicated or conflict with CachyOS
-# game-performance / falcond — only in command positions (never strip literal
-# arguments after the target application).
+# Only remove tokens identified in the prefix. Keep the application's argv intact.
 clean=()
-_cmd_pos=1
-_expect_dd=0
-_after_app=0
-_in_env=0
-_skip_env_arg=0
-for t in "${tail[@]}"; do
-    if [ "$_after_app" = 1 ]; then
-        clean+=("$t")
-        continue
-    fi
-    if [ "$_skip_env_arg" = 1 ]; then
-        _skip_env_arg=0
-        clean+=("$t")
-        continue
-    fi
-    if [ "$_cmd_pos" = 0 ]; then
-        if [ "$_expect_dd" = 1 ] && [ "$t" = '--' ]; then
-            _cmd_pos=1
-            _expect_dd=0
-        fi
-        clean+=("$t")
-        continue
-    fi
-    if [ "$_in_env" = 1 ]; then
-        case "$t" in
-            --) _in_env=0; clean+=("$t"); continue ;;
-            -u|-C|-S|--unset|--chdir|--split-string) _skip_env_arg=1; clean+=("$t"); continue ;;
-            -*) clean+=("$t"); continue ;;
-            *=*) clean+=("$t"); continue ;;
-            *) _in_env=0 ;;
-        esac
-    fi
-    case "$t" in
-        [A-Za-z_][A-Za-z0-9_]*=*) clean+=("$t"); continue ;;
-    esac
-    case "${t##*/}" in
-        env)
-            _in_env=1
-            clean+=("$t")
-            continue
-            ;;
-        mangohud)
-            if [ "$hud" = on ]; then
-                log "guard: dropping 'mangohud' from the command (HUD managed by $PROG)"
-            else
-                log "guard: dropping 'mangohud' from the command (--hud=off)"
-            fi
-            continue
-            ;;
+for i in "${!tail[@]}"; do
+    case "${roles[i]:-}" in
+        hud_env|mangohud|game-performance)
+            log "guard: dropping managed prefix ${roles[i]}"
+            continue ;;
         gamemoderun|falcon)
             if [ "$falcond_active" = 1 ] || { [ "$has_game_perf" = 1 ] && [ "$use_game_perf" = on ]; }; then
-                log "guard: dropping '${t##*/}' (conflicts with CachyOS game-performance/falcond)"
+                log "guard: dropping conflicting ${roles[i]}"
                 continue
-            fi
-            clean+=("$t")
-            continue
-            ;;
-        game-performance)
-            if [ "$falcond_active" = 1 ]; then
-                log "guard: dropping 'game-performance' (falcond is active)"
-            else
-                log "guard: dropping 'game-performance' from tail (managed by $PROG)"
-            fi
-            continue
-            ;;
-        prime-run|obs-gamecapture|nohup|setsid)
-            clean+=("$t")
-            continue
-            ;;
-        gamescope|reaper|steam-launch-wrapper|pressure-vessel-wrap|steam-runtime-launch-client|srt-bwrap|bwrap)
-            _cmd_pos=0; _expect_dd=1
-            clean+=("$t")
-            continue
-            ;;
-        *)
-            _after_app=1; _cmd_pos=0
-            clean+=("$t")
-            continue
-            ;;
+            fi ;;
     esac
+    clean+=("${tail[i]}")
 done
-unset _cmd_pos _expect_dd _after_app _in_env _skip_env_arg
 tail=("${clean[@]}")
 if [ "${#tail[@]}" -eq 0 ]; then
     die "no command left to run after stripping managed/conflicting wrappers"
@@ -1943,30 +1912,33 @@ else
     fi
     if [ -n "$extra_gs" ]; then
         read -r -a more <<<"$extra_gs"
+        # Structured switches own these settings, including explicit off/zero.
+        skip_value=0
         for _gs_arg in "${more[@]}"; do
+            if (( skip_value )); then
+                [[ $_gs_arg =~ ^[0-9]+$ ]] || die "missing numeric value in --gamescope-args"
+                skip_value=0
+                continue
+            fi
             case "$_gs_arg" in
-                --mangoapp)
-                    if [ "$hud" = off ]; then
-                        log "guard: dropping '--mangoapp' from --gamescope-args (--hud=off)"
-                        continue
-                    elif [ "$mangoapp_added" = 1 ]; then
-                        log "guard: dropping duplicate '--mangoapp' from --gamescope-args"
-                        continue
-                    else
-                        mangoapp_added=1
-                    fi
-                    ;;
+                -r|-o|-W|-H|-w|-h|--nested-refresh|--nested-unfocused-refresh|\
+                --output-width|--output-height|--nested-width|--nested-height)
+                    skip_value=1 ;;
+                -[roWHwh][0-9]*|--output-width=*|--output-height=*|--nested-width=*|--nested-height=*|\
+                --nested-refresh=*|--nested-unfocused-refresh=*|\
+                --mangoapp|--adaptive-sync|--force-grab-cursor|--hdr-enabled) ;;
                 --expose-wayland)
-                    [ "$expose_wayland" = 1 ] && continue ;;
-                --hdr-enabled)
-                    [ "$hdr" = on ] && continue ;;
-                --adaptive-sync)
-                    [ "$adaptive" = on ] && continue ;;
-                --force-grab-cursor)
-                    [ "$grab" = on ] && continue ;;
+                    if [ "$expose_wayland" != 1 ]; then
+                        gc+=("$_gs_arg")
+                        expose_wayland=1
+                    fi
+                    continue ;;
+                --) die "unexpected command separator in --gamescope-args" ;;
+                *) gc+=("$_gs_arg"); continue ;;
             esac
-            gc+=("$_gs_arg")
+            log "guard: ignoring managed gamescope argument $_gs_arg"
         done
+        (( skip_value == 0 )) || die "missing numeric value in --gamescope-args"
         unset _gs_arg
     fi
     log "gamescope: ${gc[*]} --"

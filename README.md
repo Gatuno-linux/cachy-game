@@ -29,19 +29,19 @@ Linux gamers on CachyOS who combine **OptiScaler**, **gamescope**, **MangoHud**,
 > **How does it compare to [ScopeBuddy](https://github.com/OpenGamingCollective/ScopeBuddy) or OptiScaler managers?**
 > - **ScopeBuddy** focuses on general `gamescope` management for Steam/Bazzite.
 > - **OptiTux / 0ptiscaler4linux / Optiscaler-Client** install/copy OptiScaler files into game folders.
-> - **`cachy-game`** is a lightweight **runtime launch wrapper** for the CachyOS stack: it **never downloads, reads, or modifies** OptiScaler files — it only `stat(2)`s the game directory to auto-wire `WINEDLLOVERRIDES`, protects against Proton upscaler collisions, integrates `game-performance`, and works identically across Steam, Faugus (`umu-run`), Heroic, and Lutris.
+> - **`cachy-game`** is a lightweight **runtime launch wrapper** for the CachyOS stack: it **never downloads, reads, or modifies** OptiScaler files — it matches directory entries and checks file metadata to auto-wire `WINEDLLOVERRIDES`, protects against Proton upscaler collisions, integrates `game-performance`, and works identically across Steam, Faugus (`umu-run`), Heroic, and Lutris.
 
 ---
 
 ## Key Features
 
-- **OptiScaler proxy auto-detection (`stat(2)`-only):** Checks the game `.exe` directory (and `STEAM_COMPAT_INSTALL_PATH`) for all 7 official OptiScaler proxy names (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`, case-insensitive, newest mtime wins), safely merges `WINEDLLOVERRIDES="<proxy>=n,b"`, and sets `PROTONFIXES_DISABLE_UPSCALERS=1`.
+- **OptiScaler proxy auto-detection (metadata only):** Checks the game `.exe` directory (and `STEAM_COMPAT_INSTALL_PATH`) for all 7 official OptiScaler proxy names (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`, case-insensitive, newest mtime wins), safely merges `WINEDLLOVERRIDES="<proxy>=n,b"`, and sets `PROTONFIXES_DISABLE_UPSCALERS=1`.
 - **Automatic upgrade to the latest Proton FSR 4 / FSR 3 / XeSS / DLSS (no OptiScaler needed):** First-class flags for Proton-CachyOS and GE-Proton's built-in upscaler upgrades — `--fsr4=on` (or a pinned version like `--fsr4=4.1.1` → `PROTON_FSR4_UPGRADE`), `--fsr4-hud` (`PROTON_FSR4_INDICATOR=1`), `--fsr3=on`, `--xess=on`, and `--dlss=on`. Put `*  fsr4=on` once in `games.conf` and forget it: every FSR 3.1+ game without OptiScaler automatically pulls the latest FSR 4 from Proton-CachyOS / GE-Proton (including RDNA 2/3 INT8 and RDNA 4 FP8), while games with an OptiScaler proxy DLL **automatically yield to OptiScaler** with zero conflicts (use `--fsr4=force` to override).
 - **Automatic display & VRR sweet-spot detection:** Detects active monitor resolution and refresh rate on **KDE Plasma** (`kscreen-doctor`), **Hyprland** (`hyprctl`), **Umbriel** (`umbriel outputs`), **Niri** (`niri msg`), **Sway/wlroots** (`wlr-randr`), **X11/XWayland** (`xrandr`), and **DRM sysfs** — automatically applying a VRR-safe `gamescope -r` cap (roughly `-4%`, clamped 3–8 FPS below panel Hz for ≥75 Hz displays) and `-o 60` when unfocused.
 - **CachyOS-native performance integration:** Automatically wraps with `/usr/bin/game-performance` (CPU profile + `scx_loader` + idle inhibit), skips cleanly when `falcond` is active or on non-CachyOS distros, and strips conflicting `gamemoderun` prefixes on CachyOS.
 - **`cachy-wayland` variant:** Symlinked entry point that runs games via `PROTON_ENABLE_WAYLAND=1` **without** `gamescope` (native Wayland client), with automatic `mangohud` fallback and `Proton-Wineland` awareness.
 - **HDR, Multi-monitor & Multi-GPU ready:** Works across **AMD, NVIDIA, and Intel** GPUs *(daily-tested on AMD/RADV; NVIDIA/Intel feedback and PRs welcome)*. Supports `--hdr`, `--output=DP-2`, `--mode=fullscreen|borderless|windowed`, `--render-res=WxH`, `--vk=radv|amdvlk|nvidia|intel|anv`, and `--gl=mesa|zink` (applied after `gamescope --`).
-- **Guard rails & observability:** Skips Wine logic on native Linux games, prevents `MANGOHUD=1` + `--mangoapp` double overlays, prevents nested gamescope, avoids `mangoapp` core dumps (`ulimit -c 0`), redacts secret env vars in logs, and provides `--dry-run`, `--explain`, `--status`, and `~/.local/state/cachy-game/last-run.log`.
+- **Guard rails & observability:** Skips Wine logic on native Linux games, prevents `MANGOHUD=1` + `--mangoapp` double overlays, prevents nested gamescope, preserves the caller’s core limit by default, redacts secret env vars in logs, and provides `--dry-run`, `--explain`, `--status`, and `~/.local/state/cachy-game/last-run.log`.
 
 ---
 
@@ -65,6 +65,8 @@ Make sure `~/.local/bin` is in your `PATH` (including for GUI launchers like Ste
 ### Arch / CachyOS package (`PKGBUILD`)
 
 A ready-to-use `PKGBUILD` is included in [`packaging/PKGBUILD`](packaging/PKGBUILD) to install system-wide into `/usr/bin/cachy-game` and `/usr/bin/cachy-wayland`.
+
+Run `cd packaging && makepkg -si` on Arch. The recipe checks the SHA-256 of the versioned release asset. To reproduce that archive, run `./packaging/source-archive.sh > /tmp/cachy-game.tar.gz` from the matching checkout. GitHub’s automatic source archives have different contents.
 
 ### Uninstall
 
@@ -150,7 +152,7 @@ See [`config/games.conf.example`](config/games.conf.example) for the complete li
 
 | Flag | Env var | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--proxy=auto\|off\|<dll>` | `CACHY_PROXY` | `auto` | OptiScaler proxy DLL override (`stat(2)`-only in `auto`) |
+| `--proxy=auto\|off\|<dll>` | `CACHY_PROXY` | `auto` | OptiScaler proxy DLL override (metadata only in `auto`) |
 | `--res=auto\|WxH` | `CACHY_RES` | `auto` | Output resolution (`gamescope -W/-H`) |
 | `--render-res=WxH` | `CACHY_RENDER_RES` | *(unset)* | Internal render resolution (`gamescope -w/-h`) |
 | `--fps=auto\|0\|N` | `CACHY_FPS` | `auto` | Gamescope `-r` cap (`auto` = VRR sweet spot, `0` = uncapped) |
@@ -175,11 +177,20 @@ See [`config/games.conf.example`](config/games.conf.example) for the complete li
 | `--vk=radv\|amdvlk\|nvidia\|intel\|anv` | `CACHY_VK` | *(unset)* | Pin `VK_ICD_FILENAMES` |
 | `--gl=mesa\|zink` | `CACHY_GL` | *(unset)* | OpenGL driver override (app-only) |
 | `--env="VAR=1 VAR2=2"` | `CACHY_EXTRA_ENV` | *(unset)* | Extra environment variables (repeatable) |
-| `--gamescope-args="..."` | `CACHY_GAMESCOPE_ARGS` | *(unset)* | Extra raw gamescope flags (repeatable) |
+| `--no-coredump` / `--coredump` | `CACHY_NO_COREDUMP` | `0` | Set the core limit to zero for the launch tree or preserve the inherited limit. This does not prevent application crashes. |
+| `--gamescope-args="..."` | `CACHY_GAMESCOPE_ARGS` | *(unset)* | Extra unmanaged Gamescope flags (repeatable) |
 
 Run `cachy-game --help` for the full list.
 
 ---
+
+### Combining launcher options
+
+Use `--fsr4=4.1.1` or `--env=PROTON_FSR4_UPGRADE=4.1.1` to override a global `fsr4=on`. For upscalers, dedicated options win ties at the same priority. Proxy protection runs last. Only `--fsr4=force` requests FSR4 alongside a proxy. Automatic detection compares subsecond modification times within the first matching directory.
+
+Use the dedicated options for FPS, background FPS, output and render sizes, HUD, adaptive sync, cursor grab and HDR. The wrapper ignores duplicates of these settings in `--gamescope-args`, including when a managed feature is off. Other flags such as `--sharpness 3` pass through. Use `--explain` to see ignored settings.
+
+The launcher recognizes command prefixes such as `setsid --wait`, `env` and Steam launch wrappers. It removes managed `mangohud --dlsym` and inline `MANGOHUD` assignments before launching the application. A native program receiving a filename ending in `.exe` stays native. Use an explicit Wine, Proton or umu-run command for a Windows application.
 
 ## Troubleshooting
 
@@ -198,7 +209,7 @@ Run `cachy-game --help` for the full list.
 
 ## Scope & Disclaimer
 
-- `cachy-game` does **not** download, bundle, read, hash, or modify OptiScaler or any game files. Proxy detection uses `stat(2)` existence/mtime checks only.
+- `cachy-game` does **not** download, bundle, read, hash, or modify OptiScaler or any game files. Proxy detection matches filenames and compares metadata only.
 - `cachy-game` is **not** an anti-cheat bypass. Never use DLL injectors/proxies in online games with anti-cheat; use `--no-proxy` or `proxy=off` in `games.conf` for those titles.
 
 ---

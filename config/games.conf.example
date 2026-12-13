@@ -33,6 +33,9 @@
 #  Precedence:
 #    CLI flags > CACHY_* env > specific rule > '*' rule > auto-detection
 #
+#  Dedicated upscaler options win ties within a rule. CLI --env can override
+#  a lower-priority fsr4=on. OptiScaler protection runs last.
+#
 #  Examples:
 #    *                             unfocused-fps=60 fsr4=on
 #    horizon-zero-dawn-remastered  proxy=winmm
