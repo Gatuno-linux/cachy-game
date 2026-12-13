@@ -15,28 +15,28 @@
 #    <exe-basename>     -> lowercase executable name without .exe
 #
 #  Available keys:
-#    res=auto|WxH                   render-res=WxH
-#    fps=auto|0|N                   unfocused-fps=0|N
-#    output=<connector>             mode=fullscreen|borderless|windowed
+#    proxy=auto|off|<dll>           res=auto|WxH
+#    render-res=WxH                 fps=auto|0|N
+#    unfocused-fps=0|N              output=<connector>
+#    mode=fullscreen|borderless|windowed
 #    hdr=on|off                     hud=on|off
-#    vkpost=on|off|<conf>           low-latency=on|off
-#    wow64=on|off                   ntsync=on|off
-#    proton-log=on|off              fsr4=auto|off|on|<ver>
-#    fsr4-hud=on|off                fsr3=off|on|<ver>
-#    xess=off|on|<ver>              dlss=off|on|<ver>
-#    gamescope=on|off               game-performance=on|off
-#    wayland=on|off                 backend=sdl|wayland|drm
-#    grab=on|off                    adaptive=on|off
-#    vk=radv|amdvlk|nvidia|intel|anv
+#    low-latency=on|off             wow64=on|off
+#    ntsync=on|off                  proton-log=on|off
+#    fsr4=auto|off|on|force|<ver>   fsr4-hud=on|off
+#    fsr3=off|on|<ver>              xess=off|on|<ver>
+#    dlss=off|on|<ver>              gamescope=on|off
+#    game-performance=on|off        wayland=on|off
+#    backend=sdl|wayland|drm        grab=on|off
+#    adaptive=on|off                vk=radv|amdvlk|nvidia|intel|anv
 #    gl=mesa|zink                   env=VAR=VALUE (repeatable, no spaces)
 #
 #  Precedence:
 #    CLI flags > CACHY_* env > specific rule > '*' rule > auto-detection
 #
 #  Examples:
-#    *              unfocused-fps=60 fsr4=on
-#    ffxvi          vkpost=on
-#    steam-730      hud=off vkpost=off
-#    steam-1091500  wayland=on gamescope=off hdr=on env=DXVK_HUD=0
-#    cyberpunk2077  render-res=1920x1080 hdr=on vkpost=~/.config/vkPost/cp2077.conf
+#    *                             unfocused-fps=60 fsr4=on
+#    horizon-zero-dawn-remastered  proxy=winmm
+#    steam-730                     proxy=off hud=off
+#    steam-1091500                 wayland=on gamescope=off hdr=on env=DXVK_HUD=0
+#    cyberpunk2077                 render-res=1920x1080 hdr=on
 # =============================================================================

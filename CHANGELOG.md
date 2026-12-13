@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.0] - 2026-12-12
+### Restored
+- Restored full **OptiScaler** `stat(2)`-only proxy DLL auto-detection (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`), safe `WINEDLLOVERRIDES` merge, `PROTONFIXES_DISABLE_UPSCALERS=1`, and automatic yield of `--fsr4=on|<ver>`, `--fsr3`, `--xess`, `--dlss` (with `--fsr4=force` override).
+- Kept all Umbriel display auto-detection and `v3.1.0` Proton runtime tweaks (`--low-latency`, `--wow64`, `--no-ntsync`, `--proton-log`, `/dev/ntsync` status).
+
+### Removed
+- Removed `vkPost` integration (`--vkpost`, `--no-vkpost`, `CACHY_VKPOST`, `vkpost=`, `DISABLE_VKPOST=1`, and `vkpost` optdepend in `PKGBUILD`).
+
 ## [3.1.0] - 2026-12-12
 ### Added
 - First-class Proton runtime tweaks (skipped cleanly on native Linux binaries, supported in CLI, `CACHY_*` env, and `games.conf`):
