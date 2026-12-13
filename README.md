@@ -150,6 +150,10 @@ See [`config/games.conf.example`](config/games.conf.example) for the complete li
 | Flag | Env var | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--vkpost[=on\|off\|<conf>]` / `--no-vkpost` | `CACHY_VKPOST` | `off` | Enable `vkPost` app-only after `gamescope --` (`off` exports `DISABLE_VKPOST=1`) |
+| `--low-latency` / `--no-low-latency` | `CACHY_LOW_LATENCY` | `off` | Export `PROTON_DXVK_LOWLATENCY=1` + `PROTON_VKD3D_LOWLATENCY=1` (Proton-CachyOS) |
+| `--wow64` / `--no-wow64` | `CACHY_WOW64` | `off` | Export `PROTON_USE_WOW64=1` (pure 64-bit WoW64 mode) |
+| `--ntsync` / `--no-ntsync` | `CACHY_NTSYNC` | `on` | `off` exports `PROTON_NO_NTSYNC=1` (per-game escape hatch) |
+| `--proton-log` / `--no-proton-log` | `CACHY_PROTON_LOG` | `off` | Export `PROTON_LOG=1` (Proton debug log) |
 | `--res=auto\|WxH` | `CACHY_RES` | `auto` | Output resolution (`gamescope -W/-H`) |
 | `--render-res=WxH` | `CACHY_RENDER_RES` | *(unset)* | Internal render resolution (`gamescope -w/-h`) |
 | `--fps=auto\|0\|N` | `CACHY_FPS` | `auto` | Gamescope `-r` cap (`auto` = VRR sweet spot, `0` = uncapped) |

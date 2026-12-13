@@ -19,7 +19,9 @@
 #    fps=auto|0|N                   unfocused-fps=0|N
 #    output=<connector>             mode=fullscreen|borderless|windowed
 #    hdr=on|off                     hud=on|off
-#    vkpost=on|off|<conf>           fsr4=auto|off|on|<ver>
+#    vkpost=on|off|<conf>           low-latency=on|off
+#    wow64=on|off                   ntsync=on|off
+#    proton-log=on|off              fsr4=auto|off|on|<ver>
 #    fsr4-hud=on|off                fsr3=off|on|<ver>
 #    xess=off|on|<ver>              dlss=off|on|<ver>
 #    gamescope=on|off               game-performance=on|off

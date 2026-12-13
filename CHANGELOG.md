@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.1.0] - 2026-12-12
+### Added
+- First-class Proton runtime tweaks (skipped cleanly on native Linux binaries, supported in CLI, `CACHY_*` env, and `games.conf`):
+  - `--low-latency` / `--no-low-latency` (`low-latency=on|off`) → `PROTON_DXVK_LOWLATENCY=1` + `PROTON_VKD3D_LOWLATENCY=1` (Proton-CachyOS low-latency DXVK/VKD3D builds).
+  - `--wow64` / `--no-wow64` (`wow64=on|off`) → `PROTON_USE_WOW64=1` (pure 64-bit WoW64).
+  - `--no-ntsync` / `--ntsync` (`ntsync=on|off`) → `PROTON_NO_NTSYNC=1` (per-game escape hatch when kernel `/dev/ntsync` misbehaves).
+  - `--proton-log` / `--no-proton-log` (`proton-log=on|off`) → `PROTON_LOG=1`.
+- `--status` now reports `/dev/ntsync` availability.
+
 ## [3.0.0] - 2026-12-12
 ### Added
 - First-class **`vkPost`** Vulkan post-processing integration (`--vkpost[=on|off|<conf>]`, `--no-vkpost`, `CACHY_VKPOST`, and `vkpost=` in `games.conf`).

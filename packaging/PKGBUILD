@@ -1,6 +1,6 @@
 # Maintainer: Gatuno-linux
 pkgname=cachy-game
-pkgver=3.0.0
+pkgver=3.1.0
 pkgrel=1
 pkgdesc='Single launch-option wrapper for CachyOS/Linux gaming (gamescope, Proton upscalers, vkPost, game-performance, MangoHud)'
 arch=('any')

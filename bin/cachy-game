@@ -25,7 +25,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='3.0.0'
+VERSION='3.1.0'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -339,6 +339,10 @@ mode="${CACHY_MODE:-fullscreen}"                # fullscreen|borderless|windowed
 hdr="${CACHY_HDR:-off}"                         # on|off
 hud="${CACHY_HUD:-on}"                          # on|off
 vkpost="${CACHY_VKPOST:-off}"                   # off|on|<conf path>
+low_latency="${CACHY_LOW_LATENCY:-off}"         # on|off (PROTON_DXVK/VKD3D_LOWLATENCY)
+wow64="${CACHY_WOW64:-off}"                     # on|off (PROTON_USE_WOW64)
+ntsync="${CACHY_NTSYNC:-on}"                    # on|off (off -> PROTON_NO_NTSYNC=1)
+proton_log="${CACHY_PROTON_LOG:-off}"           # on|off (PROTON_LOG=1)
 fsr4="${CACHY_FSR4:-auto}"                      # auto|off|on|<version>
 fsr4_hud="${CACHY_FSR4_HUD:-off}"               # on|off (PROTON_FSR4_INDICATOR)
 fsr3="${CACHY_FSR3:-off}"                       # off|on|<version> (PROTON_FFX3/FSR3_UPGRADE)
@@ -361,6 +365,10 @@ want_status=0
 
 norm_onoff "$hdr"           && hdr=$REPLY           || die "invalid HDR value '$hdr' (CACHY_HDR; expected on|off)"
 norm_onoff "$hud"           && hud=$REPLY           || die "invalid HUD value '$hud' (CACHY_HUD; expected on|off)"
+norm_onoff "$low_latency"   && low_latency=$REPLY   || die "invalid LOW_LATENCY value '$low_latency' (CACHY_LOW_LATENCY; expected on|off)"
+norm_onoff "$wow64"         && wow64=$REPLY         || die "invalid WOW64 value '$wow64' (CACHY_WOW64; expected on|off)"
+norm_onoff "$ntsync"        && ntsync=$REPLY        || die "invalid NTSYNC value '$ntsync' (CACHY_NTSYNC; expected on|off)"
+norm_onoff "$proton_log"    && proton_log=$REPLY    || die "invalid PROTON_LOG value '$proton_log' (CACHY_PROTON_LOG; expected on|off)"
 norm_onoff "$fsr4_hud"      && fsr4_hud=$REPLY      || die "invalid FSR4_HUD value '$fsr4_hud' (CACHY_FSR4_HUD; expected on|off)"
 norm_onoff "$use_gamescope" && use_gamescope=$REPLY || die "invalid GAMESCOPE value '$use_gamescope' (CACHY_GAMESCOPE; expected on|off)"
 norm_onoff "$use_game_perf" && use_game_perf=$REPLY || die "invalid GAME_PERFORMANCE value '$use_game_perf' (CACHY_GAME_PERFORMANCE; expected on|off)"
@@ -395,6 +403,7 @@ ENV_BLOCK='PATH HOME USER LOGNAME SHELL WINEPREFIX PROTONPATH GAMEID FAUGUSID LO
 # set-flags: 1 when the value came from env or CLI (config file must not win)
 fps_set=0; unfocused_fps_set=0; res_set=0; render_res_set=0
 output_set=0; mode_set=0; hdr_set=0; hud_set=0; vkpost_set=0
+low_latency_set=0; wow64_set=0; ntsync_set=0; proton_log_set=0
 fsr4_set=0; fsr4_hud_set=0; fsr3_set=0; xess_set=0; dlss_set=0
 gc_set=0; gp_set=0
 wayland_set=0; backend_set=0; grab_set=0; adaptive_set=0; vk_set=0; gl_set=0
@@ -407,6 +416,10 @@ if [ -n "${CACHY_RES:-}" ] || [ -n "${CACHY_WIDTH:-}" ] || [ -n "${CACHY_HEIGHT:
 [ -n "${CACHY_HDR:-}" ]                   && hdr_set=1
 [ -n "${CACHY_HUD:-}" ]                   && hud_set=1
 [ -n "${CACHY_VKPOST:-}" ]                && vkpost_set=1
+[ -n "${CACHY_LOW_LATENCY:-}" ]           && low_latency_set=1
+[ -n "${CACHY_WOW64:-}" ]                 && wow64_set=1
+[ -n "${CACHY_NTSYNC:-}" ]                && ntsync_set=1
+[ -n "${CACHY_PROTON_LOG:-}" ]            && proton_log_set=1
 [ -n "${CACHY_FSR4:-}" ]                  && fsr4_set=1
 [ -n "${CACHY_FSR4_HUD:-}" ]              && fsr4_hud_set=1
 [ -n "${CACHY_FSR3:-}" ]                  && fsr3_set=1
@@ -489,6 +502,14 @@ OPTIONS
                             auto-picks <gamedir>/vkPost.conf or
                             ~/.config/vkPost/vkPost.conf, or an explicit path
   --no-vkpost               disable vkPost (exports DISABLE_VKPOST=1)
+  --low-latency | --no-low-latency
+                            export PROTON_DXVK_LOWLATENCY=1 +
+                            PROTON_VKD3D_LOWLATENCY=1 (Proton-CachyOS)
+  --wow64 | --no-wow64      export PROTON_USE_WOW64=1 (pure 64-bit WoW64)
+  --ntsync | --no-ntsync    on (default) uses kernel /dev/ntsync; off exports
+                            PROTON_NO_NTSYNC=1 (per-game escape hatch)
+  --proton-log | --no-proton-log
+                            export PROTON_LOG=1 (Proton debug log)
   --fsr4=auto|off|on|<ver>  PROTON_FSR4_UPGRADE: auto (default) leaves Proton
                             untouched; on/<ver> (e.g. 4.1.1) enables Proton's
                             native FSR4 upgrade; off pins 0
@@ -519,7 +540,8 @@ OPTIONS
 ENVIRONMENT (CACHY_* prefix, same meaning as flags)
   CACHY_RES CACHY_WIDTH CACHY_HEIGHT CACHY_RENDER_RES CACHY_FPS
   CACHY_UNFOCUSED_FPS CACHY_OUTPUT CACHY_MODE CACHY_HDR CACHY_HUD
-  CACHY_VKPOST CACHY_FSR4 CACHY_FSR4_HUD CACHY_FSR3 CACHY_XESS CACHY_DLSS
+  CACHY_VKPOST CACHY_LOW_LATENCY CACHY_WOW64 CACHY_NTSYNC CACHY_PROTON_LOG
+  CACHY_FSR4 CACHY_FSR4_HUD CACHY_FSR3 CACHY_XESS CACHY_DLSS
   CACHY_GAMESCOPE CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB
   CACHY_ADAPTIVE_SYNC CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV
   CACHY_GAMESCOPE_ARGS CACHY_DRY_RUN CACHY_EXPLAIN CACHY_CLEAN_PRELOAD
@@ -530,8 +552,9 @@ PER-GAME OVERRIDES  (~/.config/cachy-game/games.conf, optional)
             LUTRIS_GAME_UUID / exe basename (lowercase, no .exe) / glob / *
             (specific rules override '*'; '*' acts as global defaults)
     keys  : res= render-res= fps= unfocused-fps= output= mode= hdr= hud=
-            vkpost= fsr4= fsr4-hud= fsr3= xess= dlss= gamescope=
-            game-performance= wayland= backend= grab= adaptive= vk= gl= env=
+            vkpost= low-latency= wow64= ntsync= proton-log= fsr4= fsr4-hud=
+            fsr3= xess= dlss= gamescope= game-performance= wayland= backend=
+            grab= adaptive= vk= gl= env=
   Example:
     *              fps=158 fsr4=on
     ffxvi          vkpost=on
@@ -637,6 +660,7 @@ status() {
             break
         fi
     done
+    field "ntsync (/dev/ntsync)" "$([ -e /dev/ntsync ] && echo available || echo unavailable)"
     if command -v systemctl >/dev/null 2>&1; then
         _ana=$(systemctl is-active ananicy-cpp.service 2>/dev/null || true)
         [ -n "$_ana" ] && field "ananicy-cpp" "$_ana"
@@ -678,6 +702,18 @@ while [ $# -gt 0 ]; do
         --vkpost)    vkpost=on; vkpost_set=1; shift ;;
         --no-vkpost) vkpost=off; vkpost_set=1; shift ;;
         --vkpost=*)  vkpost="${1#*=}"; vkpost_set=1; shift ;;
+        --low-latency)    low_latency=on; low_latency_set=1; shift ;;
+        --no-low-latency) low_latency=off; low_latency_set=1; shift ;;
+        --low-latency=*)  norm_onoff "${1#*=}" || die "invalid --low-latency '${1#*=}' (expected on|off)"; low_latency=$REPLY; low_latency_set=1; shift ;;
+        --wow64)     wow64=on; wow64_set=1; shift ;;
+        --no-wow64)  wow64=off; wow64_set=1; shift ;;
+        --wow64=*)   norm_onoff "${1#*=}" || die "invalid --wow64 '${1#*=}' (expected on|off)"; wow64=$REPLY; wow64_set=1; shift ;;
+        --ntsync)    ntsync=on; ntsync_set=1; shift ;;
+        --no-ntsync) ntsync=off; ntsync_set=1; shift ;;
+        --ntsync=*)  norm_onoff "${1#*=}" || die "invalid --ntsync '${1#*=}' (expected on|off)"; ntsync=$REPLY; ntsync_set=1; shift ;;
+        --proton-log)    proton_log=on; proton_log_set=1; shift ;;
+        --no-proton-log) proton_log=off; proton_log_set=1; shift ;;
+        --proton-log=*)  norm_onoff "${1#*=}" || die "invalid --proton-log '${1#*=}' (expected on|off)"; proton_log=$REPLY; proton_log_set=1; shift ;;
         --wayland)   wayland=1; wayland_set=1; shift ;;
         --no-wayland) wayland=0; wayland_set=1; shift ;;
         --hdr)       hdr=on; hdr_set=1; shift ;;
@@ -889,6 +925,30 @@ apply_cfg_rest() {
                 if [ "$vkpost_set" != 1 ]; then
                     if [ -n "$val" ]; then vkpost="$val"; vkpost_set=1
                     else log "warn: invalid vkpost value in games.conf: $kv"; fi
+                fi
+                ;;
+            low-latency=*|low_latency=*)
+                if [ "$low_latency_set" != 1 ]; then
+                    if norm_onoff "$val"; then low_latency=$REPLY; low_latency_set=1
+                    else log "warn: invalid low-latency value in games.conf: $kv"; fi
+                fi
+                ;;
+            wow64=*)
+                if [ "$wow64_set" != 1 ]; then
+                    if norm_onoff "$val"; then wow64=$REPLY; wow64_set=1
+                    else log "warn: invalid wow64 value in games.conf: $kv"; fi
+                fi
+                ;;
+            ntsync=*)
+                if [ "$ntsync_set" != 1 ]; then
+                    if norm_onoff "$val"; then ntsync=$REPLY; ntsync_set=1
+                    else log "warn: invalid ntsync value in games.conf: $kv"; fi
+                fi
+                ;;
+            proton-log=*|proton_log=*)
+                if [ "$proton_log_set" != 1 ]; then
+                    if norm_onoff "$val"; then proton_log=$REPLY; proton_log_set=1
+                    else log "warn: invalid proton-log value in games.conf: $kv"; fi
                 fi
                 ;;
             fps=*)
@@ -1238,6 +1298,20 @@ esac
 
 if [ "$fsr4_hud" = on ] && [ "$wine" = 1 ]; then
     set_export PROTON_FSR4_INDICATOR 1
+fi
+
+if [ "$low_latency" = on ] && [ "$wine" = 1 ]; then
+    set_export PROTON_DXVK_LOWLATENCY 1
+    set_export PROTON_VKD3D_LOWLATENCY 1
+fi
+if [ "$wow64" = on ] && [ "$wine" = 1 ]; then
+    set_export PROTON_USE_WOW64 1
+fi
+if [ "$ntsync" = off ] && [ "$wine" = 1 ]; then
+    set_export PROTON_NO_NTSYNC 1
+fi
+if [ "$proton_log" = on ] && [ "$wine" = 1 ]; then
+    set_export PROTON_LOG 1
 fi
 
 case "$fsr3" in

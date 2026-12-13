@@ -282,6 +282,35 @@ assert_contains "conf-fsr4-hud" "$out" "PROTON_FSR4_INDICATOR=1"
 assert_contains "conf-xess" "$out" "PROTON_XESS_UPGRADE=1"
 rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
 
+# 12b. Proton runtime tweaks (--low-latency, --wow64, --no-ntsync, --proton-log)
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --low-latency --wow64 --no-ntsync --proton-log -- "$FAKE_GAME/TestGame.exe")
+assert_contains "tweak-dxvk-ll" "$out" "PROTON_DXVK_LOWLATENCY=1"
+assert_contains "tweak-vkd3d-ll" "$out" "PROTON_VKD3D_LOWLATENCY=1"
+assert_contains "tweak-wow64" "$out" "PROTON_USE_WOW64=1"
+assert_contains "tweak-no-ntsync" "$out" "PROTON_NO_NTSYNC=1"
+assert_contains "tweak-proton-log" "$out" "PROTON_LOG=1"
+
+# Native Linux binary skips Proton runtime tweaks
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --low-latency --wow64 --no-ntsync --proton-log -- "$d_nat/native_bin")
+assert_not_contains "tweak-native-no-ll" "$out" "PROTON_DXVK_LOWLATENCY"
+assert_not_contains "tweak-native-no-wow64" "$out" "PROTON_USE_WOW64"
+assert_not_contains "tweak-native-no-ntsync" "$out" "PROTON_NO_NTSYNC"
+assert_not_contains "tweak-native-no-log" "$out" "PROTON_LOG"
+
+# games.conf runtime tweaks + CLI override
+cat >"$FAKE_HOME/.config/cachy-game/games.conf" <<'EOF'
+testgame  low-latency=on wow64=on ntsync=off proton-log=on
+EOF
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$FAKE_GAME/TestGame.exe")
+assert_contains "conf-tweak-ll" "$out" "PROTON_VKD3D_LOWLATENCY=1"
+assert_contains "conf-tweak-wow64" "$out" "PROTON_USE_WOW64=1"
+assert_contains "conf-tweak-no-ntsync" "$out" "PROTON_NO_NTSYNC=1"
+assert_contains "conf-tweak-log" "$out" "PROTON_LOG=1"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --no-low-latency --ntsync -- "$FAKE_GAME/TestGame.exe")
+assert_not_contains "conf-tweak-cli-ll-off" "$out" "PROTON_VKD3D_LOWLATENCY"
+assert_not_contains "conf-tweak-cli-ntsync-on" "$out" "PROTON_NO_NTSYNC"
+rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
+
 # 13. Sanity error checks
 assert_fails "err-unexpanded-command" run_cg "$SCRIPT" --dry-run -- %command%
 assert_fails "err-recursive-call" run_cg "$SCRIPT" --dry-run -- cachy-game /bin/true
