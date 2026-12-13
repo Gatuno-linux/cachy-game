@@ -43,6 +43,16 @@ assert_not_contains() {
     fi
 }
 
+assert_eq() {
+    local name="$1" actual="$2" expected="$3"
+    if [[ "$actual" == "$expected" ]]; then
+        PASS=$((PASS + 1))
+    else
+        printf 'FAIL [%s]: expected:\n  %s\nactual:\n  %s\n' "$name" "$expected" "$actual" >&2
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 assert_fails() {
     local name="$1"
     shift
@@ -303,6 +313,80 @@ rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
 assert_fails "err-unexpanded-command" run_cg "$SCRIPT" --dry-run -- %command%
 assert_fails "err-recursive-call" run_cg "$SCRIPT" --dry-run -- cachy-game /bin/true
 assert_fails "err-no-command" run_cg "$SCRIPT" --dry-run
+
+# 14. Audit hardening (v3.2.1)
+# Case-insensitive proxy DLL detection (DxGi.DlL / DXGI.DLL)
+d_case="$TMP_ROOT/game_case"
+mkdir -p "$d_case"
+: >"$d_case/Game.exe"
+: >"$d_case/DxGi.DlL"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$d_case/Game.exe")
+assert_contains "case-insensitive-dll" "$out" 'WINEDLLOVERRIDES="dxgi=n,b"'
+
+# --env upscaler and inherited PROTON_XESS_UPGRADE neutralized with proxy
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --env=PROTON_FSR4_UPGRADE=1 -- "$d_case/Game.exe")
+assert_not_contains "env-fsr4-yields-to-proxy" "$out" "PROTON_FSR4_UPGRADE=1"
+out=$(run_cg env PROTON_XESS_UPGRADE=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance -- /usr/bin/bash -c 'printf "%s" "${PROTON_XESS_UPGRADE:-0}"' "$d_case/Game.exe")
+assert_eq "inherited-xess-cleared" "$out" "0"
+
+# Explicit --no-proton-log unsets inherited PROTON_LOG=1
+out=$(run_cg env PROTON_LOG=1 "$SCRIPT" --no-gamescope --hud=off --no-game-performance --no-proton-log -- /usr/bin/bash -c 'printf "%s" "${PROTON_LOG:-0}"' "$d_case/Game.exe")
+assert_eq "explicit-no-proton-log-unsets" "$out" "0"
+
+# Literal args after app are preserved (mangohud / gamescope not treated as wrappers)
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- /usr/bin/printf '%s' mangohud)
+assert_contains "literal-arg-mangohud" "$out" "mangohud"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- /usr/bin/printf '%s' gamescope)
+assert_contains "literal-arg-gamescope-not-nested" "$out" "-r 60"
+
+# cachy-wayland --no-wayland restores gamescope before display auto-detect
+cat >"$MOCK_BIN/umbriel" <<'EOF'
+#!/usr/bin/env bash
+printf 'DP-2 "Test"\n   Focused: yes\n   2560x1440 @ 164.958 Hz (current)\n'
+EOF
+chmod +x "$MOCK_BIN/umbriel"
+out=$(run_cg env UMBRIEL_SOCKET=mock "$MOCK_BIN/cachy-wayland" --dry-run --no-wayland -- "$FAKE_GAME/TestGame.exe")
+assert_contains "wayland-no-wayland-res" "$out" "-W 2560 -H 1440"
+
+# Native Linux --wayland --gamescope adds --expose-wayland
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --wayland --gamescope -- "$d_nat/native_bin")
+assert_contains "native-wayland-gamescope-expose" "$out" "--expose-wayland"
+
+# Nested GAMESCOPE_WAYLAND_DISPLAY + --no-gamescope does not inject mangohud
+out=$(run_cg env GAMESCOPE_WAYLAND_DISPLAY=outer "$SCRIPT" --dry-run --no-gamescope -- "$FAKE_GAME/TestGame.exe")
+assert_not_contains "nested-no-gamescope-no-mangohud" "$out" "mangohud"
+
+# --gamescope-args=--mangoapp deduplicated and dropped under --hud=off
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --hud=off --gamescope-args=--mangoapp -- "$FAKE_GAME/TestGame.exe")
+assert_not_contains "hud-off-blocks-extra-mangoapp" "$out" "--mangoapp"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --gamescope-args=--mangoapp -- "$FAKE_GAME/TestGame.exe")
+_mc=$(grep -o -- '--mangoapp' <<<"$out" | wc -l)
+assert_eq "dedup-extra-mangoapp" "$_mc" "1"
+
+# --no-game-performance preserves gamemoderun
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --no-game-performance -- gamemoderun "$d_nat/native_bin")
+assert_contains "no-gp-keeps-gamemoderun" "$out" "gamemoderun"
+
+# xrandr active rate on second column
+cat >"$MOCK_BIN/xrandr" <<'EOF'
+#!/usr/bin/env bash
+printf 'DP-2 connected primary 1920x1080+0+0\n   1920x1080  144.00  120.00*+  60.00\n'
+EOF
+chmod +x "$MOCK_BIN/xrandr"
+out=$(run_cg env UMBRIEL_SOCKET='' WAYLAND_DISPLAY='' DISPLAY=':mock' "$SCRIPT" --dry-run --fps=auto -- "$FAKE_GAME/TestGame.exe")
+assert_contains "xrandr-second-column-hz" "$out" "-W 1920 -H 1080 -r 116"
+
+# Core limit preserved by default; clamped with --no-coredump
+cat >"$MOCK_BIN/gamescope" <<'EOF'
+#!/usr/bin/env bash
+ulimit -c
+EOF
+chmod +x "$MOCK_BIN/gamescope"
+_prev_ulim=$(bash -c 'ulimit -c')
+out=$(run_cg "$SCRIPT" --res=1920x1080 --fps=60 --no-game-performance -- "$FAKE_GAME/TestGame.exe")
+assert_eq "coredump-preserved-default" "$out" "$_prev_ulim"
+out=$(run_cg "$SCRIPT" --res=1920x1080 --fps=60 --no-game-performance --no-coredump -- "$FAKE_GAME/TestGame.exe")
+assert_eq "coredump-clamped-optin" "$out" "0"
 
 printf 'Tests complete: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

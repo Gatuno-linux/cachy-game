@@ -26,7 +26,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='3.2.0'
+VERSION='3.2.1'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -193,16 +193,13 @@ detect_display() {
 
     # 3. KDE Plasma (kscreen-doctor -o)
     if command -v kscreen-doctor >/dev/null 2>&1 && { [ "${XDG_CURRENT_DESKTOP:-}" = KDE ] || [ -n "${KDE_FULL_SESSION:-}" ]; }; then
-        local clean_line
         out_name=''; cur_match=0
         while IFS= read -r line; do
-            # Strip ANSI escape sequences
-            clean_line=$(printf '%s' "$line" | sed $'s/\x1b\\[[0-9;]*m//g')
-            if [[ "$clean_line" =~ ^Output:[[:space:]]+[0-9]+[[:space:]]+([^[:space:]]+) ]]; then
+            if [[ "$line" =~ ^Output:[[:space:]]+[0-9]+[[:space:]]+([^[:space:]]+) ]]; then
                 out_name="${BASH_REMATCH[1]}"
                 cur_match=0
                 [ -n "$pref_out" ] && [ "${out_name,,}" = "${pref_out,,}" ] && cur_match=1
-            elif [[ "$clean_line" =~ ([0-9]+)x([0-9]+)@([0-9]+(\.[0-9]+)?)\* ]]; then
+            elif [[ "$line" =~ ([0-9]+)x([0-9]+)@([0-9]+(\.[0-9]+)?)\* ]]; then
                 _w="${BASH_REMATCH[1]}"; _h="${BASH_REMATCH[2]}"
                 round_hz "${BASH_REMATCH[3]}" && _hz="$REPLY" || _hz=0
                 if [ "$cur_match" = 1 ]; then
@@ -212,7 +209,7 @@ detect_display() {
                     cand_w=$_w; cand_h=$_h; cand_hz=$_hz; cand_out="$out_name"
                 fi
             fi
-        done < <(kscreen-doctor -o 2>/dev/null || true)
+        done < <(kscreen-doctor -o 2>/dev/null | sed $'s/\x1b\\[[0-9;]*m//g' || true)
         if [ "$cand_w" -gt 0 ]; then
             DET_W=$cand_w; DET_H=$cand_h; DET_HZ=$cand_hz; DET_OUTPUT="$cand_out"; DET_SOURCE='kscreen-doctor'
             return 0
@@ -254,7 +251,7 @@ detect_display() {
                 cur_match=0; _is_primary=0
                 [ -n "$pref_out" ] && [ "${out_name,,}" = "${pref_out,,}" ] && cur_match=1
                 [[ "$line" == *" primary "* ]] && _is_primary=1
-            elif [[ "$line" =~ ^[[:space:]]+([0-9]+)x([0-9]+)[[:space:]]+([0-9]+(\.[0-9]+)?)\* ]]; then
+            elif [[ "$line" =~ ^[[:space:]]+([0-9]+)x([0-9]+)[[:space:]].*[[:space:]]([0-9]+(\.[0-9]+)?)\* ]]; then
                 _w="${BASH_REMATCH[1]}"; _h="${BASH_REMATCH[2]}"
                 round_hz "${BASH_REMATCH[3]}" && _hz="$REPLY" || _hz=0
                 if [ "$cur_match" = 1 ]; then
@@ -276,7 +273,9 @@ detect_display() {
         [ -r "$_f" ] || continue
         read -r _st <"$_f" 2>/dev/null || continue
         [ "$_st" = connected ] || continue
-        out_name="${_f%/status}"; out_name="${out_name##*/card*-}"
+        out_name="${_f%/status}"
+        out_name="${out_name##*/}"
+        out_name="${out_name#*-}"
         _m="${_f%/status}/modes"
         [ -r "$_m" ] || continue
         read -r line <"$_m" 2>/dev/null || continue
@@ -370,6 +369,8 @@ norm_01    "$detect"        && detect=$REPLY        || die "invalid DETECT value
 norm_01    "$dry_run"       && dry_run=$REPLY       || die "invalid DRY_RUN value '$dry_run' (CACHY_DRY_RUN; expected 0|1|on|off)"
 norm_01    "$explain"       && explain=$REPLY       || die "invalid EXPLAIN value '$explain' (CACHY_EXPLAIN; expected 0|1|on|off)"
 norm_01    "$clean_preload" && clean_preload=$REPLY || die "invalid CLEAN_PRELOAD value '$clean_preload' (CACHY_CLEAN_PRELOAD; expected 0|1|on|off)"
+no_coredump="${CACHY_NO_COREDUMP:-0}"
+norm_01    "$no_coredump"   && no_coredump=$REPLY   || die "invalid NO_COREDUMP value '$no_coredump' (CACHY_NO_COREDUMP; expected 0|1|on|off)"
 
 # Convenience entry point: a symlink whose name ends with "-wayland"
 # (~/.local/bin/cachy-wayland) means "Wine Wayland driver, no gamescope" - the
@@ -520,6 +521,8 @@ OPTIONS
                             auto (default): PROTONFIXES_DISABLE_UPSCALERS=1
                             when a proxy is detected; on: never touch it
   --clean-preload           start with LD_PRELOAD="" (fixes ghost/double HUD)
+  --no-coredump | --coredump
+                            optional: set ulimit -c 0 before exec (default: preserve caller limit)
   --gamescope | --no-gamescope
   --game-performance | --no-game-performance
   --backend=sdl|wayland|drm gamescope backend fallback
@@ -546,7 +549,7 @@ ENVIRONMENT (CACHY_* prefix, same meaning as flags)
   CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB CACHY_ADAPTIVE_SYNC
   CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV CACHY_GAMESCOPE_ARGS
   CACHY_DETECT CACHY_DRY_RUN CACHY_EXPLAIN CACHY_PROTON_UPSCALERS
-  CACHY_CLEAN_PRELOAD
+  CACHY_CLEAN_PRELOAD CACHY_NO_COREDUMP
 
 PER-GAME OVERRIDES  (~/.config/cachy-game/games.conf, optional)
   <match>  key=value [key=value ...]
@@ -661,6 +664,19 @@ status() {
         field "falcond ACTIVE_PROFILE" "$_fc"
     fi
     field "config file" "$([ -r "$CONF_FILE" ] && echo "$CONF_FILE" || echo '<none>')"
+    if [ -r "$CONF_FILE" ]; then
+        _star_line=''
+        while IFS= read -r _ln || [ -n "$_ln" ]; do
+            _ln="${_ln%%#*}"
+            _ln="${_ln#"${_ln%%[![:space:]]*}"}"
+            _ln="${_ln%"${_ln##*[![:space:]]}"}"
+            case "$_ln" in
+                '*'[[:space:]]*) _star_line="${_ln#'*'}" ; _star_line="${_star_line#"${_star_line%%[![:space:]]*}"}"; break ;;
+            esac
+        done <"$CONF_FILE"
+        [ -n "$_star_line" ] && field "global (*) rule" "$_star_line"
+        unset _star_line
+    fi
     if [ -d "$STATE_DIR" ] && [ ! -w "$STATE_DIR" ]; then
         field "last log" "$([ -r "$LOG_FILE" ] && echo "$LOG_FILE" || echo '<none>') (state dir not writable)"
     else
@@ -737,6 +753,8 @@ while [ $# -gt 0 ]; do
         --proton-upscalers=*) proton_upscalers="${1#*=}"; shift ;;
         --proton-upscalers)   [ $# -ge 2 ] || die "--proton-upscalers needs a value"; proton_upscalers="$2"; shift 2 ;;
         --clean-preload) clean_preload=1; shift ;;
+        --no-coredump)   no_coredump=1; shift ;;
+        --coredump)      no_coredump=0; shift ;;
         --backend=*) backend="${1#*=}"; backend_set=1; shift ;;
         --backend)   [ $# -ge 2 ] || die "--backend needs a value"; backend="$2"; backend_set=1; shift 2 ;;
         --grab=*)    norm_onoff "${1#*=}" || die "invalid --grab '${1#*=}' (expected on|off)"; grab=$REPLY; grab_set=1; shift ;;
@@ -772,10 +790,6 @@ for t in "${tail[@]}"; do
     if [[ "$t" == *'%command%'* ]]; then
         die "'%command%' left unexpanded: Faugus does not use it (it appends umu-run + .exe itself); on Steam keep it literally at the end."
     fi
-    case "${t##*/}" in
-        cachy-game|cachy-game-wayland|cachy-wayland)
-            die "recursive call to $PROG detected in the command line" ;;
-    esac
 done
 
 if [ ${#tail[@]} -eq 0 ]; then
@@ -809,21 +823,69 @@ case "${STEAM_COMPAT_TOOL_PATHS:-}" in
     *Proton*|*proton*) wine=1 ;;
 esac
 
+# Scan tail recognizing executables only in command positions (not literal args
+# passed to the final application).
 has_gamescope=0
 tail_appid=''
+_cmd_pos=1
+_expect_dd=0
+_after_app=0
+_in_env=0
+_skip_env_arg=0
 for t in "${tail[@]}"; do
-    case "${t##*/}" in
-        wine|wine64|wine-preloader|proton) wine=1 ;;
-        umu-run|umu_run) [ "$native_runtime" != 1 ] && wine=1 ;;
-        gamescope) has_gamescope=1 ;;
-    esac
     case "$t" in
         AppId=[0-9]*) tail_appid="${t#AppId=}"; [ "$launcher" = other ] && launcher='steam' ;;
     esac
     case "${t,,}" in
         *.exe|*.exe\"|*.bat|*.bat\"|*.msi|*.msi\") wine=1 ;;
     esac
+    [ "$_after_app" = 1 ] && continue
+    if [ "$_skip_env_arg" = 1 ]; then
+        _skip_env_arg=0
+        continue
+    fi
+    if [ "$_cmd_pos" = 0 ]; then
+        if [ "$_expect_dd" = 1 ] && [ "$t" = '--' ]; then
+            _cmd_pos=1
+            _expect_dd=0
+        fi
+        continue
+    fi
+    if [ "$_in_env" = 1 ]; then
+        case "$t" in
+            --) _in_env=0; continue ;;
+            -u|-C|-S|--unset|--chdir|--split-string) _skip_env_arg=1; continue ;;
+            -*) continue ;;
+            *=*) continue ;;
+            *) _in_env=0 ;;
+        esac
+    fi
+    case "$t" in
+        [A-Za-z_][A-Za-z0-9_]*=*) continue ;;
+    esac
+    case "${t##*/}" in
+        cachy-game|cachy-game-wayland|cachy-wayland)
+            die "recursive call to $PROG detected in the command line" ;;
+        env)
+            _in_env=1 ;;
+        mangohud|gamemoderun|falcon|game-performance|prime-run|obs-gamecapture|nohup|setsid)
+            ;;
+        gamescope)
+            has_gamescope=1
+            _cmd_pos=0; _expect_dd=1 ;;
+        reaper|steam-launch-wrapper|pressure-vessel-wrap|steam-runtime-launch-client|srt-bwrap|bwrap)
+            _cmd_pos=0; _expect_dd=1 ;;
+        wine|wine64|wine-preloader|proton)
+            wine=1
+            _after_app=1; _cmd_pos=0 ;;
+        umu-run|umu_run)
+            [ "$native_runtime" != 1 ] && wine=1
+            _after_app=1; _cmd_pos=0 ;;
+        *)
+            _after_app=1; _cmd_pos=0 ;;
+    esac
 done
+unset _cmd_pos _expect_dd _after_app _in_env _skip_env_arg
 appid_val="${SteamAppId:-$tail_appid}"
 
 # ------------------------------------------------- game dir / exe (stat only) -
@@ -1136,6 +1198,14 @@ case "${mode,,}" in
 esac
 
 # ------------------------------------------------------- gamescope options ----
+# cachy-wayland exists to run Wine Wayland without gamescope. If Wine Wayland
+# was explicitly disabled (--no-wayland / CACHY_WAYLAND=0) and nothing else
+# chose a mode, restore gamescope BEFORE display auto-detection runs.
+if [ "${gc_variant:-0}" = 1 ] && [ "$wayland" != 1 ] && [ "$gc_set" = 0 ]; then
+    use_gamescope=on
+    log "gamescope: re-enabled (Wine Wayland disabled and no other mode was chosen)"
+fi
+
 nested=0
 [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && nested=1
 [ "$has_gamescope" = 1 ] && nested=1
@@ -1222,27 +1292,32 @@ if [ "$proxy" = auto ] || [ "$proxy" = detect ]; then
         log "detect: game directory not found -> no WINEDLLOVERRIDES (use --proxy=<name>)"
     else
         best=''; best_t=-1; found=''; n_found=0; matched_dir=''
+        _was_ncg=0; shopt -q nocaseglob && _was_ncg=1
+        _was_ng=0;  shopt -q nullglob && _was_ng=1
+        shopt -s nocaseglob nullglob
         for gd in "${gamedirs[@]}"; do
-            declare -A seen=()
             for c in dxgi winmm version dbghelp d3d12 wininet winhttp; do
-                for f in "$gd/$c.dll" "$gd/${c^}.dll" "$gd/${c^^}.dll"; do
+                _c_best_t=-1
+                for f in "$gd/$c."[d]ll; do
                     [ -f "$f" ] || continue
-                    [ -n "${seen[$c]:-}" ] && continue
-                    seen[$c]=1
                     mt=$(stat -c %Y -- "$f" 2>/dev/null || echo 0)
-                    found+="${c}(${mt}) "
-                    n_found=$((n_found + 1))
-                    if [ "$mt" -gt "$best_t" ]; then best_t=$mt; best="$c"; fi
-                    break
+                    if [ "$mt" -gt "$_c_best_t" ]; then _c_best_t=$mt; fi
                 done
+                if [ "$_c_best_t" -ge 0 ]; then
+                    found+="${c}(${_c_best_t}) "
+                    n_found=$((n_found + 1))
+                    if [ "$_c_best_t" -gt "$best_t" ]; then best_t=$_c_best_t; best="$c"; fi
+                fi
             done
-            unset seen
             if [ -n "$best" ]; then
                 matched_dir="$gd"
                 gamedir="$gd"
                 break
             fi
         done
+        [ "$_was_ncg" = 0 ] && shopt -u nocaseglob
+        [ "$_was_ng" = 0 ]  && shopt -u nullglob
+        unset _was_ncg _was_ng _c_best_t
         detected_list="${found% }"
         if [ -n "$best" ]; then
             proxy="$best"
@@ -1338,6 +1413,47 @@ if [ -n "$proxy" ]; then
     exp_seen[WINEDLLOVERRIDES]=1
 fi
 
+# Applies "NAME=value" tokens (games.conf env= first, then the CLI).
+apply_extra_env() {
+    local mode_err="${2:-warn}" kv name
+    local -a kvs=()
+    [ -n "${1:-}" ] || return 0
+    read -r -a kvs <<<"$1"
+    for kv in "${kvs[@]}"; do
+        case "$kv" in
+            *=*) ;;
+            *)
+                if [ "$mode_err" = die ]; then
+                    die "invalid --env entry '$kv' (expected VAR=value, no spaces in values)"
+                fi
+                log "warn: env entry ignored (not VAR=value): $kv"
+                continue
+                ;;
+        esac
+        name="${kv%%=*}"
+        if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            if [ "$mode_err" = die ]; then
+                die "invalid --env variable name '$name' in '$kv'"
+            fi
+            log "warn: env entry ignored (invalid name '$name'): $kv"
+            continue
+        fi
+        case " $ENV_BLOCK " in
+            *" $name "*)
+                log "guard: refusing env '$name' (the launcher owns it): $kv"
+                continue
+                ;;
+        esac
+        set_export "$name" "${kv#*=}"
+    done
+    return 0
+}
+
+# Apply user/config env entries BEFORE upscaler guards and WINEDLLOVERRIDES
+# merge so proxy protections also cover --env / games.conf env= and parent env.
+apply_extra_env "$cfg_env" warn
+apply_extra_env "$extra_env" die
+
 # Guard against Proton-CachyOS/GE-Proton swapping/injecting its own upscalers
 # into the prefix when the user already ships a proxy next to the .exe.
 case "${proton_upscalers:-auto}" in
@@ -1400,22 +1516,42 @@ case "$fsr4" in
         ;;
 esac
 
-if [ "$fsr4_hud" = on ] && [ "$wine" = 1 ]; then
-    set_export PROTON_FSR4_INDICATOR 1
-fi
+if [ "$wine" = 1 ]; then
+    if [ "$fsr4_hud" = on ]; then
+        set_export PROTON_FSR4_INDICATOR 1
+    elif [ "$fsr4_hud_set" = 1 ] && [ -n "${PROTON_FSR4_INDICATOR:-}" ]; then
+        log "guard: PROTON_FSR4_INDICATOR unset (--no-fsr4-hud)"
+        unset_export PROTON_FSR4_INDICATOR
+    fi
 
-if [ "$low_latency" = on ] && [ "$wine" = 1 ]; then
-    set_export PROTON_DXVK_LOWLATENCY 1
-    set_export PROTON_VKD3D_LOWLATENCY 1
-fi
-if [ "$wow64" = on ] && [ "$wine" = 1 ]; then
-    set_export PROTON_USE_WOW64 1
-fi
-if [ "$ntsync" = off ] && [ "$wine" = 1 ]; then
-    set_export PROTON_NO_NTSYNC 1
-fi
-if [ "$proton_log" = on ] && [ "$wine" = 1 ]; then
-    set_export PROTON_LOG 1
+    if [ "$low_latency" = on ]; then
+        set_export PROTON_DXVK_LOWLATENCY 1
+        set_export PROTON_VKD3D_LOWLATENCY 1
+    elif [ "$low_latency_set" = 1 ]; then
+        [ -n "${PROTON_DXVK_LOWLATENCY:-}" ] && unset_export PROTON_DXVK_LOWLATENCY
+        [ -n "${PROTON_VKD3D_LOWLATENCY:-}" ] && unset_export PROTON_VKD3D_LOWLATENCY
+    fi
+
+    if [ "$wow64" = on ]; then
+        set_export PROTON_USE_WOW64 1
+    elif [ "$wow64_set" = 1 ] && [ -n "${PROTON_USE_WOW64:-}" ]; then
+        log "guard: PROTON_USE_WOW64 unset (--no-wow64)"
+        unset_export PROTON_USE_WOW64
+    fi
+
+    if [ "$ntsync" = off ]; then
+        set_export PROTON_NO_NTSYNC 1
+    elif [ "$ntsync_set" = 1 ] && [ -n "${PROTON_NO_NTSYNC:-}" ]; then
+        log "guard: PROTON_NO_NTSYNC unset (--ntsync)"
+        unset_export PROTON_NO_NTSYNC
+    fi
+
+    if [ "$proton_log" = on ]; then
+        set_export PROTON_LOG 1
+    elif [ "$proton_log_set" = 1 ] && [ -n "${PROTON_LOG:-}" ]; then
+        log "guard: PROTON_LOG unset (--no-proton-log)"
+        unset_export PROTON_LOG
+    fi
 fi
 
 case "$fsr3" in
@@ -1498,6 +1634,18 @@ case "$dlss" in
         ;;
 esac
 
+# Neutralize inherited or --env Proton upscaler vars when an OptiScaler proxy
+# is active (unless --proton-upscalers=on or --fsr4=force for FSR4).
+if [ -n "$proxy" ] && [ "$wine" = 1 ] && [ "${proton_upscalers:-auto}" != on ]; then
+    for _upv in PROTON_FFX3_UPGRADE PROTON_FSR3_UPGRADE PROTON_XESS_UPGRADE PROTON_DLSS_UPGRADE; do
+        if [ -n "${!_upv:-}" ] && [ "${!_upv}" != 0 ]; then
+            log "guard: ${_upv}=${!_upv} unset (proxy '${proxy}' active -> OptiScaler owns the upscaler)"
+            unset_export "$_upv"
+        fi
+    done
+    unset _upv
+fi
+
 is_wineland=0
 [[ "${PROTONPATH:-}" == *[Ww]ineland* ]] && is_wineland=1
 
@@ -1519,45 +1667,6 @@ if [ "$wayland" = 1 ]; then
         fi
     fi
 fi
-
-# Applies "NAME=value" tokens (games.conf env= first, then the CLI).
-apply_extra_env() {
-    local mode_err="${2:-warn}" kv name
-    local -a kvs=()
-    [ -n "${1:-}" ] || return 0
-    read -r -a kvs <<<"$1"
-    for kv in "${kvs[@]}"; do
-        case "$kv" in
-            *=*) ;;
-            *)
-                if [ "$mode_err" = die ]; then
-                    die "invalid --env entry '$kv' (expected VAR=value, no spaces in values)"
-                fi
-                log "warn: env entry ignored (not VAR=value): $kv"
-                continue
-                ;;
-        esac
-        name="${kv%%=*}"
-        if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-            if [ "$mode_err" = die ]; then
-                die "invalid --env variable name '$name' in '$kv'"
-            fi
-            log "warn: env entry ignored (invalid name '$name'): $kv"
-            continue
-        fi
-        case " $ENV_BLOCK " in
-            *" $name "*)
-                log "guard: refusing env '$name' (the launcher owns it): $kv"
-                continue
-                ;;
-        esac
-        set_export "$name" "${kv#*=}"
-    done
-    return 0
-}
-
-apply_extra_env "$cfg_env" warn
-apply_extra_env "$extra_env" die
 
 # Merge proxy into WINEDLLOVERRIDES AFTER apply_extra_env so overrides from
 # parent env, games.conf env= and CLI --env are preserved alongside the proxy.
@@ -1594,7 +1703,7 @@ elif [ "${PROTON_ENABLE_WAYLAND:-0}" = 1 ] && [ "$wayland" != 1 ] && [ "$wine" =
 fi
 
 expose_wayland=0
-if [ "$wine" = 1 ] && { [ "$wayland" = 1 ] || [ "$is_wineland" = 1 ]; }; then
+if [ "$wayland" = 1 ] || { [ "$wine" = 1 ] && [ "$is_wineland" = 1 ]; }; then
     expose_wayland=1
 fi
 
@@ -1610,10 +1719,50 @@ has_game_perf=0
 [ -x /usr/bin/game-performance ] && has_game_perf=1
 
 # Strip wrappers that must not appear duplicated or conflict with CachyOS
-# game-performance / falcond.
+# game-performance / falcond — only in command positions (never strip literal
+# arguments after the target application).
 clean=()
+_cmd_pos=1
+_expect_dd=0
+_after_app=0
+_in_env=0
+_skip_env_arg=0
 for t in "${tail[@]}"; do
+    if [ "$_after_app" = 1 ]; then
+        clean+=("$t")
+        continue
+    fi
+    if [ "$_skip_env_arg" = 1 ]; then
+        _skip_env_arg=0
+        clean+=("$t")
+        continue
+    fi
+    if [ "$_cmd_pos" = 0 ]; then
+        if [ "$_expect_dd" = 1 ] && [ "$t" = '--' ]; then
+            _cmd_pos=1
+            _expect_dd=0
+        fi
+        clean+=("$t")
+        continue
+    fi
+    if [ "$_in_env" = 1 ]; then
+        case "$t" in
+            --) _in_env=0; clean+=("$t"); continue ;;
+            -u|-C|-S|--unset|--chdir|--split-string) _skip_env_arg=1; clean+=("$t"); continue ;;
+            -*) clean+=("$t"); continue ;;
+            *=*) clean+=("$t"); continue ;;
+            *) _in_env=0 ;;
+        esac
+    fi
+    case "$t" in
+        [A-Za-z_][A-Za-z0-9_]*=*) clean+=("$t"); continue ;;
+    esac
     case "${t##*/}" in
+        env)
+            _in_env=1
+            clean+=("$t")
+            continue
+            ;;
         mangohud)
             if [ "$hud" = on ]; then
                 log "guard: dropping 'mangohud' from the command (HUD managed by $PROG)"
@@ -1623,10 +1772,12 @@ for t in "${tail[@]}"; do
             continue
             ;;
         gamemoderun|falcon)
-            if [ "$falcond_active" = 1 ] || [ "$has_game_perf" = 1 ]; then
+            if [ "$falcond_active" = 1 ] || { [ "$has_game_perf" = 1 ] && [ "$use_game_perf" = on ]; }; then
                 log "guard: dropping '${t##*/}' (conflicts with CachyOS game-performance/falcond)"
                 continue
             fi
+            clean+=("$t")
+            continue
             ;;
         game-performance)
             if [ "$falcond_active" = 1 ]; then
@@ -1636,9 +1787,23 @@ for t in "${tail[@]}"; do
             fi
             continue
             ;;
+        prime-run|obs-gamecapture|nohup|setsid)
+            clean+=("$t")
+            continue
+            ;;
+        gamescope|reaper|steam-launch-wrapper|pressure-vessel-wrap|steam-runtime-launch-client|srt-bwrap|bwrap)
+            _cmd_pos=0; _expect_dd=1
+            clean+=("$t")
+            continue
+            ;;
+        *)
+            _after_app=1; _cmd_pos=0
+            clean+=("$t")
+            continue
+            ;;
     esac
-    clean+=("$t")
 done
+unset _cmd_pos _expect_dd _after_app _in_env _skip_env_arg
 tail=("${clean[@]}")
 if [ "${#tail[@]}" -eq 0 ]; then
     die "no command left to run after stripping managed/conflicting wrappers"
@@ -1700,14 +1865,6 @@ fi
 hud_fallback=0
 mangoapp_added=0
 
-# cachy-wayland exists to run Wine Wayland without gamescope. If Wine Wayland
-# was explicitly disabled (--no-wayland / CACHY_WAYLAND=0) and nothing else
-# chose a mode, fall back to the normal gamescope path.
-if [ "${gc_variant:-0}" = 1 ] && [ "$wayland" != 1 ] && [ "$gc_set" = 0 ]; then
-    use_gamescope=on
-    log "gamescope: re-enabled (Wine Wayland disabled and no other mode was chosen)"
-fi
-
 if [ "$hdr" = on ]; then
     if [ "$wine" = 1 ]; then
         set_export DXVK_HDR 1
@@ -1734,12 +1891,12 @@ else
     log "game-performance: /usr/bin/game-performance not found -> skipped"
 fi
 
-if [ "$use_gamescope" = off ]; then
+if [ "$nested" = 1 ]; then
+    log "gamescope: already running inside one -> not wrapping again (HUD stays with the outer gamescope)"
+    [ "$expose_wayland" = 1 ] && log "wayland: WARNING - the outer gamescope must have been started with --expose-wayland, otherwise Wayland clients find no display and the game exits without a window"
+elif [ "$use_gamescope" = off ]; then
     log "gamescope: disabled (${invoked_as} runs the game directly on the compositor)"
     hud_fallback=1
-elif [ "$nested" = 1 ]; then
-    log "gamescope: already running inside one -> not wrapping again (HUD stays with the outer gamescope)"
-    [ "$expose_wayland" = 1 ] && log "wayland: WARNING - the outer gamescope must have been started with --expose-wayland, otherwise Wine Wayland finds no display and the game exits without a window"
 elif ! command -v gamescope >/dev/null 2>&1; then
     log "gamescope: binary not found -> running the command bare"
     hud_fallback=1
@@ -1777,12 +1934,40 @@ else
     fi
     if [ "$expose_wayland" = 1 ]; then
         gc+=(--expose-wayland)
-        log "wayland: gamescope --expose-wayland added (required for Wine Wayland inside gamescope)"
-        log "wayland: note - XWayland inside gamescope is the tested path; Wine Wayland inside gamescope is experimental"
+        if [ "$wine" = 1 ]; then
+            log "wayland: gamescope --expose-wayland added (required for Wine Wayland inside gamescope)"
+            log "wayland: note - XWayland inside gamescope is the tested path; Wine Wayland inside gamescope is experimental"
+        else
+            log "wayland: gamescope --expose-wayland added (native Wayland client inside gamescope)"
+        fi
     fi
     if [ -n "$extra_gs" ]; then
         read -r -a more <<<"$extra_gs"
-        gc+=("${more[@]}")
+        for _gs_arg in "${more[@]}"; do
+            case "$_gs_arg" in
+                --mangoapp)
+                    if [ "$hud" = off ]; then
+                        log "guard: dropping '--mangoapp' from --gamescope-args (--hud=off)"
+                        continue
+                    elif [ "$mangoapp_added" = 1 ]; then
+                        log "guard: dropping duplicate '--mangoapp' from --gamescope-args"
+                        continue
+                    else
+                        mangoapp_added=1
+                    fi
+                    ;;
+                --expose-wayland)
+                    [ "$expose_wayland" = 1 ] && continue ;;
+                --hdr-enabled)
+                    [ "$hdr" = on ] && continue ;;
+                --adaptive-sync)
+                    [ "$adaptive" = on ] && continue ;;
+                --force-grab-cursor)
+                    [ "$grab" = on ] && continue ;;
+            esac
+            gc+=("$_gs_arg")
+        done
+        unset _gs_arg
     fi
     log "gamescope: ${gc[*]} --"
     cmd+=(gamescope "${gc[@]}" --)
@@ -1879,8 +2064,8 @@ if ! command -v "${cmd[0]}" >/dev/null 2>&1 && [ ! -x "${cmd[0]}" ]; then
     die "cannot execute '${cmd[0]}'"
 fi
 
-# Prevent mangoapp from dumping core (SIGABRT on _XDefaultIOError) when gamescope tears down XWayland on exit.
-if [ "$mangoapp_added" = 1 ]; then
+# Preserve caller core-dump limit by default; only clamp with --no-coredump / CACHY_NO_COREDUMP=1.
+if [ "$no_coredump" = 1 ]; then
     ulimit -c 0 2>/dev/null || true
 fi
 

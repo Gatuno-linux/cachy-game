@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.2.1] - 2026-12-13
+### Fixed
+- **Case-insensitive proxy DLL detection:** `stat(2)`-only detection now matches any filename/extension casing (e.g., `DXGI.DLL`, `DxGi.DlL`), preserving directory priority and newest `mtime` selection.
+- **Upscaler precedence and inherited env guards:** `--env` and `games.conf env=` are now applied before proxy upscaler guards; inherited or `--env` `PROTON_FSR4_UPGRADE`, `PROTON_FFX3_UPGRADE`, `PROTON_FSR3_UPGRADE`, `PROTON_XESS_UPGRADE`, and `PROTON_DLSS_UPGRADE` are neutralized when an OptiScaler proxy is active (`--fsr4=force` and `--proton-upscalers=on` remain supported).
+- **Command-position wrapper parsing:** `mangohud`, `gamemoderun`, `falcon`, `game-performance`, `gamescope`, and recursive `cachy-game` checks only apply in command positions; literal arguments after the target application are preserved verbatim.
+- **`cachy-wayland --no-wayland`:** restores `gamescope` before display auto-detection so `-W`, `-H`, and auto `-r` are preserved.
+- **Native Linux `--wayland --gamescope`:** now passes `--expose-wayland` to `gamescope` alongside `SDL_VIDEODRIVER=wayland` and `SDL_VIDEO_DRIVER=wayland`.
+- **Nested gamescope & `--gamescope-args` HUD guards:** `--no-gamescope` inside an outer `GAMESCOPE_WAYLAND_DISPLAY` no longer injects a duplicate `mangohud`; `--gamescope-args=--mangoapp` is deduplicated and dropped when `--hud=off`.
+- **Explicit Proton tweak opt-outs:** `--no-proton-log`, `--no-low-latency`, `--no-wow64`, `--ntsync`, and `--no-fsr4-hud` now unset matching inherited environment variables.
+- **`--no-game-performance` with `gamemoderun`:** preserves `gamemoderun` when `game-performance` is explicitly disabled (unless `falcond` is active).
+- **Display detection (`xrandr`, DRM sysfs, KDE):** `xrandr` now matches active `*` refresh rates in any column; DRM sysfs extracts full connector names (`DP-2`, `HDMI-A-1`); `kscreen-doctor` strips ANSI once per stream.
+
+### Changed
+- **Core-dump limit preserved by default:** `ulimit -c` is no longer clamped silently when `--mangoapp` is active; opt in with `--no-coredump` or `CACHY_NO_COREDUMP=1`.
+- `--status` now displays the global `*` rule from `games.conf` when present, clarifying local overrides alongside the detected VRR cap.
+
 ## [3.2.0] - 2026-12-12
 ### Restored
 - Restored full **OptiScaler** `stat(2)`-only proxy DLL auto-detection (`dxgi`, `winmm`, `version`, `dbghelp`, `d3d12`, `wininet`, `winhttp`), safe `WINEDLLOVERRIDES` merge, `PROTONFIXES_DISABLE_UPSCALERS=1`, and automatic yield of `--fsr4=on|<ver>`, `--fsr3`, `--xess`, `--dlss` (with `--fsr4=force` override).

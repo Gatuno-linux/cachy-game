@@ -12,9 +12,9 @@
 ## Comandos (verificados em 2026-12-12)
 
 ```bash
-bash -n bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
+for f in bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh; do bash -n "$f"; done
 shellcheck -S warning bin/cachy-game install.sh uninstall.sh tests/test_cachy_game.sh
-bash tests/test_cachy_game.sh          # 94 passed, 0 failed
+bash tests/test_cachy_game.sh          # 109 passed, 0 failed
 ./install.sh                            # ~/.local/bin + ~/.config/cachy-game
 ./uninstall.sh
 ./bin/cachy-game --status
