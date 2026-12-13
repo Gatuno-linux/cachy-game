@@ -7,18 +7,17 @@
 #         Steam                 : cachy-game -- %command%
 #         Faugus                : cachy-game       (Faugus appends umu-run + .exe)
 #         Heroic / Lutris / CLI : cachy-game -- <cmd> <args...>
-#    2. Auto-detect which OptiScaler proxy DLL sits next to the game .exe
-#       (dxgi / winmm / version / dbghelp / d3d12 / wininet / winhttp) and set
-#       WINEDLLOVERRIDES.
-#       DETECTION IS stat(2) ONLY - it never opens, reads, hashes, copies or
-#       modifies OptiScaler files.
-#    3. Auto-detect the active monitor's resolution and refresh rate across
-#       KDE Plasma, Hyprland, Niri, Umbriel, Sway/wlroots, X11/XWayland, and DRM sysfs,
-#       applying a VRR-friendly gamescope sweet spot out of the box.
+#    2. Auto-detect the active monitor's resolution and refresh rate across
+#       Umbriel, Niri, Hyprland, KDE Plasma, Sway/wlroots, X11/XWayland, and
+#       DRM sysfs, applying a VRR-friendly gamescope sweet spot out of the box.
+#    3. Native Proton upscaler upgrades (FSR 4 / FSR 3 / XeSS / DLSS) and
+#       first-class `vkPost` Vulkan post-processing (CAS, deband, DLS, ReShade
+#       shaders) injected app-only after `gamescope --` so gamescope itself
+#       never loads libvkpost.so.
 #    4. Wrap cleanly with CachyOS `game-performance` (skipped gracefully when
 #       falcond is active or on non-CachyOS distros) and prevent classic
-#       pitfalls (MANGOHUD=1 + --mangoapp, nested gamescope, Proton upscaler
-#       clashes with OptiScaler, Wine work on native Linux games).
+#       pitfalls (MANGOHUD=1 + --mangoapp, nested gamescope, Wine work on
+#       native Linux games).
 # -----------------------------------------------------------------------------
 #  Precedence: CLI flags > env (CACHY_*) > games.conf (specific > '*') > auto
 # =============================================================================
@@ -26,7 +25,7 @@
 set -uo pipefail
 
 PROG=${0##*/}
-VERSION='2.1.3'
+VERSION='3.0.0'
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cachy-game"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/cachy-game"
@@ -316,8 +315,19 @@ vrr_sweet_spot() {
     fi
 }
 
+# Detect whether the vkPost Vulkan implicit layer manifest is installed.
+has_vkpost_layer() {
+    local _f
+    for _f in \
+        /usr/share/vulkan/implicit_layer.d/vkPost*.json \
+        /usr/local/share/vulkan/implicit_layer.d/vkPost*.json \
+        "${XDG_DATA_HOME:-$HOME/.local/share}"/vulkan/implicit_layer.d/vkPost*.json; do
+        [ -r "$_f" ] && return 0
+    done
+    return 1
+}
+
 # ---------------------------------------------------------------- defaults ---
-proxy="${CACHY_PROXY:-auto}"                    # auto|off|<dll name>
 w="${CACHY_WIDTH:-}"
 h="${CACHY_HEIGHT:-}"
 res="${CACHY_RES:-auto}"                        # auto|WxH
@@ -328,7 +338,8 @@ output_pref="${CACHY_OUTPUT:-}"                 # ""|<connector> (--prefer-outpu
 mode="${CACHY_MODE:-fullscreen}"                # fullscreen|borderless|windowed
 hdr="${CACHY_HDR:-off}"                         # on|off
 hud="${CACHY_HUD:-on}"                          # on|off
-fsr4="${CACHY_FSR4:-auto}"                      # auto|off|on|force|<version>
+vkpost="${CACHY_VKPOST:-off}"                   # off|on|<conf path>
+fsr4="${CACHY_FSR4:-auto}"                      # auto|off|on|<version>
 fsr4_hud="${CACHY_FSR4_HUD:-off}"               # on|off (PROTON_FSR4_INDICATOR)
 fsr3="${CACHY_FSR3:-off}"                       # off|on|<version> (PROTON_FFX3/FSR3_UPGRADE)
 xess="${CACHY_XESS:-off}"                       # off|on|<version> (PROTON_XESS_UPGRADE)
@@ -343,10 +354,8 @@ gl="${CACHY_GL:-}"                              # ""|mesa|zink
 wayland="${CACHY_WAYLAND:-0}"                   # 1 -> PROTON_ENABLE_WAYLAND=1
 extra_env="${CACHY_EXTRA_ENV:-}"                # "VAR=1 VAR2=2"
 extra_gs="${CACHY_GAMESCOPE_ARGS:-}"            # extra gamescope flags
-detect="${CACHY_DETECT:-1}"                     # 0 -> never stat the game folder
 dry_run="${CACHY_DRY_RUN:-0}"
 explain="${CACHY_EXPLAIN:-0}"
-proton_upscalers="${CACHY_PROTON_UPSCALERS:-}"  # ""/auto|on|off
 clean_preload="${CACHY_CLEAN_PRELOAD:-0}"       # 1 -> LD_PRELOAD=""
 want_status=0
 
@@ -358,7 +367,6 @@ norm_onoff "$use_game_perf" && use_game_perf=$REPLY || die "invalid GAME_PERFORM
 norm_onoff "$grab"          && grab=$REPLY          || die "invalid GRAB value '$grab' (CACHY_GRAB; expected on|off)"
 norm_onoff "$adaptive"      && adaptive=$REPLY      || die "invalid ADAPTIVE_SYNC value '$adaptive' (CACHY_ADAPTIVE_SYNC; expected on|off)"
 norm_01    "$wayland"       && wayland=$REPLY       || die "invalid WAYLAND value '$wayland' (CACHY_WAYLAND; expected 0|1|on|off)"
-norm_01    "$detect"        && detect=$REPLY        || die "invalid DETECT value '$detect' (CACHY_DETECT; expected 0|1|on|off)"
 norm_01    "$dry_run"       && dry_run=$REPLY       || die "invalid DRY_RUN value '$dry_run' (CACHY_DRY_RUN; expected 0|1|on|off)"
 norm_01    "$explain"       && explain=$REPLY       || die "invalid EXPLAIN value '$explain' (CACHY_EXPLAIN; expected 0|1|on|off)"
 norm_01    "$clean_preload" && clean_preload=$REPLY || die "invalid CLEAN_PRELOAD value '$clean_preload' (CACHY_CLEAN_PRELOAD; expected 0|1|on|off)"
@@ -385,12 +393,11 @@ cfg_env=''                                     # env entries coming from games.c
 ENV_BLOCK='PATH HOME USER LOGNAME SHELL WINEPREFIX PROTONPATH GAMEID FAUGUSID LOG_DIR SPLASHICON LD_LIBRARY_PATH XDG_RUNTIME_DIR DISPLAY WAYLAND_DISPLAY'
 
 # set-flags: 1 when the value came from env or CLI (config file must not win)
-proxy_set=0; fps_set=0; unfocused_fps_set=0; res_set=0; render_res_set=0
-output_set=0; mode_set=0; hdr_set=0; hud_set=0
+fps_set=0; unfocused_fps_set=0; res_set=0; render_res_set=0
+output_set=0; mode_set=0; hdr_set=0; hud_set=0; vkpost_set=0
 fsr4_set=0; fsr4_hud_set=0; fsr3_set=0; xess_set=0; dlss_set=0
 gc_set=0; gp_set=0
 wayland_set=0; backend_set=0; grab_set=0; adaptive_set=0; vk_set=0; gl_set=0
-[ -n "${CACHY_PROXY:-}" ]                 && proxy_set=1
 [ -n "${CACHY_FPS:-}" ]                   && fps_set=1
 [ -n "${CACHY_UNFOCUSED_FPS:-}" ]         && unfocused_fps_set=1
 if [ -n "${CACHY_RES:-}" ] || [ -n "${CACHY_WIDTH:-}" ] || [ -n "${CACHY_HEIGHT:-}" ]; then res_set=1; fi
@@ -399,6 +406,7 @@ if [ -n "${CACHY_RES:-}" ] || [ -n "${CACHY_WIDTH:-}" ] || [ -n "${CACHY_HEIGHT:
 [ -n "${CACHY_MODE:-}" ]                  && mode_set=1
 [ -n "${CACHY_HDR:-}" ]                   && hdr_set=1
 [ -n "${CACHY_HUD:-}" ]                   && hud_set=1
+[ -n "${CACHY_VKPOST:-}" ]                && vkpost_set=1
 [ -n "${CACHY_FSR4:-}" ]                  && fsr4_set=1
 [ -n "${CACHY_FSR4_HUD:-}" ]              && fsr4_hud_set=1
 [ -n "${CACHY_FSR3:-}" ]                  && fsr3_set=1
@@ -455,21 +463,15 @@ WHAT IT DOES
     KDE Plasma, wlr-randr, xrandr, DRM sysfs) and computes a VRR-safe gamescope FPS cap
   * launches gamescope with -W/-H -r -o -f [--rt] --adaptive-sync
     --force-grab-cursor --mangoapp -- (use --no-gamescope to opt out)
-  * detects OptiScaler proxy DLLs next to the game .exe using stat(2) only
-    (dxgi, winmm, version, dbghelp, d3d12, wininet, winhttp) and merges
-    WINEDLLOVERRIDES="<proxy>=n,b" without reading or modifying game files
-  * sets PROTONFIXES_DISABLE_UPSCALERS=1 when a proxy is active so Proton's
-    built-in upscaler swaps don't collide with OptiScaler
+  * first-class vkPost Vulkan post-processing (--vkpost / vkpost=on|<conf>),
+    applied app-only after `gamescope --` so gamescope never loads libvkpost.so
+  * native Proton upscaler upgrades (--fsr4, --fsr4-hud, --fsr3, --xess, --dlss)
   * skips Wine/Proton work for native Linux games
   * guards against duplicated overlays (never MANGOHUD=1 with --mangoapp) and
     nested gamescope sessions
   * logs every decision to ~/.local/state/cachy-game/last-run.log
 
 OPTIONS
-  --proxy=auto|off|<name>   proxy DLL: auto (stat-only), off, or explicit name
-                            (dxgi/winmm/version/dbghelp/d3d12/wininet/winhttp/...)
-  --no-proxy                same as --proxy=off
-  --no-detect | --detect    disable/enable game-folder stat(2) detection
   --res=auto|WxH            output resolution (default: auto-detect monitor)
   --width=N --height=N      explicit output width/height
   --render-res=WxH          internal render resolution (gamescope -w/-h)
@@ -483,21 +485,18 @@ OPTIONS
                             PROTON_ENABLE_HDR=1 under Wine Wayland)
   --hud=on|off              --mangoapp on/off (default on). Without gamescope
                             it falls back to mangohud
-  --fsr4=auto|off|on|force|<ver>
-                            PROTON_FSR4_UPGRADE: auto (default) leaves Proton
-                            untouched unless an OptiScaler proxy is present;
-                            on/<ver> (e.g. 4.1.1) enables Proton's latest FSR4
-                            upgrade and auto-yields when an OptiScaler proxy
-                            is detected (safe for '*' in games.conf);
-                            force exports 1 even with a proxy; off pins 0
+  --vkpost[=on|off|<conf>]  enable vkPost Vulkan post-processing (default off);
+                            auto-picks <gamedir>/vkPost.conf or
+                            ~/.config/vkPost/vkPost.conf, or an explicit path
+  --no-vkpost               disable vkPost (exports DISABLE_VKPOST=1)
+  --fsr4=auto|off|on|<ver>  PROTON_FSR4_UPGRADE: auto (default) leaves Proton
+                            untouched; on/<ver> (e.g. 4.1.1) enables Proton's
+                            native FSR4 upgrade; off pins 0
   --fsr4-hud | --no-fsr4-hud
                             export PROTON_FSR4_INDICATOR=1 (on-screen FSR4 HUD)
   --fsr3=off|on|<ver>       export PROTON_FFX3_UPGRADE + PROTON_FSR3_UPGRADE
   --xess=off|on|<ver>       export PROTON_XESS_UPGRADE
   --dlss=off|on|<ver>       export PROTON_DLSS_UPGRADE
-  --proton-upscalers=auto|on|off
-                            auto (default): PROTONFIXES_DISABLE_UPSCALERS=1
-                            when a proxy is detected; on: never touch it
   --clean-preload           start with LD_PRELOAD="" (fixes ghost/double HUD)
   --gamescope | --no-gamescope
   --game-performance | --no-game-performance
@@ -518,27 +517,26 @@ OPTIONS
   --help, -h / --version
 
 ENVIRONMENT (CACHY_* prefix, same meaning as flags)
-  CACHY_PROXY CACHY_RES CACHY_WIDTH CACHY_HEIGHT CACHY_RENDER_RES CACHY_FPS
-  CACHY_UNFOCUSED_FPS CACHY_OUTPUT CACHY_MODE CACHY_HDR CACHY_HUD CACHY_FSR4
-  CACHY_FSR4_HUD CACHY_FSR3 CACHY_XESS CACHY_DLSS CACHY_GAMESCOPE
-  CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB CACHY_ADAPTIVE_SYNC
-  CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV CACHY_GAMESCOPE_ARGS
-  CACHY_DETECT CACHY_DRY_RUN CACHY_EXPLAIN CACHY_PROTON_UPSCALERS
-  CACHY_CLEAN_PRELOAD
+  CACHY_RES CACHY_WIDTH CACHY_HEIGHT CACHY_RENDER_RES CACHY_FPS
+  CACHY_UNFOCUSED_FPS CACHY_OUTPUT CACHY_MODE CACHY_HDR CACHY_HUD
+  CACHY_VKPOST CACHY_FSR4 CACHY_FSR4_HUD CACHY_FSR3 CACHY_XESS CACHY_DLSS
+  CACHY_GAMESCOPE CACHY_GAME_PERFORMANCE CACHY_BACKEND CACHY_GRAB
+  CACHY_ADAPTIVE_SYNC CACHY_VK CACHY_GL CACHY_WAYLAND CACHY_EXTRA_ENV
+  CACHY_GAMESCOPE_ARGS CACHY_DRY_RUN CACHY_EXPLAIN CACHY_CLEAN_PRELOAD
 
 PER-GAME OVERRIDES  (~/.config/cachy-game/games.conf, optional)
   <match>  key=value [key=value ...]
     match : GAMEID / FAUGUSID / SteamAppId / steam-<appid> / HEROIC_APP_NAME /
             LUTRIS_GAME_UUID / exe basename (lowercase, no .exe) / glob / *
             (specific rules override '*'; '*' acts as global defaults)
-    keys  : proxy= res= render-res= fps= unfocused-fps= output= mode= hdr=
-            hud= fsr4= fsr4-hud= fsr3= xess= dlss= gamescope=
+    keys  : res= render-res= fps= unfocused-fps= output= mode= hdr= hud=
+            vkpost= fsr4= fsr4-hud= fsr3= xess= dlss= gamescope=
             game-performance= wayland= backend= grab= adaptive= vk= gl= env=
   Example:
-    *                             fps=158 unfocused-fps=60
-    horizon-zero-dawn-remastered  proxy=winmm
-    steam-730                     proxy=off hud=off
-    steam-1091500                 wayland=on gamescope=off hdr=on env=DXVK_HUD=0
+    *              fps=158 fsr4=on
+    ffxvi          vkpost=on
+    steam-730      hud=off vkpost=off
+    steam-1091500  wayland=on gamescope=off hdr=on env=DXVK_HUD=0
 EOF
 }
 
@@ -586,6 +584,24 @@ status() {
     field "gamescope" "$gs_ver"
     field "mangohud"  "$ma_ver"
     field "mangoapp"  "$(command -v mangoapp || echo missing)"
+    if has_vkpost_layer; then
+        local _vp_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/vkPost/vkPost.conf" _vp_vals='' _vp_ln
+        if [ -r "$_vp_cfg" ]; then
+            while IFS= read -r _vp_ln || [ -n "$_vp_ln" ]; do
+                _vp_ln="${_vp_ln%%#*}"
+                _vp_ln="${_vp_ln#"${_vp_ln%%[![:space:]]*}"}"
+                _vp_ln="${_vp_ln%"${_vp_ln##*[![:space:]]}"}"
+                case "$_vp_ln" in
+                    effects*|casSharpness*|dlsSharpness*) _vp_vals+="${_vp_vals:+ }${_vp_ln// /}" ;;
+                esac
+            done <"$_vp_cfg"
+            field "vkPost" "installed (${_vp_vals:-$_vp_cfg})"
+        else
+            field "vkPost" "installed (no default vkPost.conf)"
+        fi
+    else
+        field "vkPost" "missing"
+    fi
     field "umu-run"   "$(command -v umu-run || echo missing)"
     field "game-performance" "$(command -v game-performance || echo missing)"
     field "proton"    "${PROTONPATH:-<not set>}"
@@ -655,20 +671,18 @@ while [ $# -gt 0 ]; do
         --status)    want_status=1; shift ;;
         -n|--dry-run) dry_run=1; shift ;;
         -v|--explain) explain=1; shift ;;
-        --no-detect) detect=0; shift ;;
-        --detect)    detect=1; shift ;;
         --no-gamescope) use_gamescope=off; gc_set=1; shift ;;
         --gamescope)    use_gamescope=on;  gc_set=1; shift ;;
         --no-game-performance) use_game_perf=off; gp_set=1; shift ;;
         --game-performance)    use_game_perf=on;  gp_set=1; shift ;;
-        --no-proxy)  proxy=off; proxy_set=1; shift ;;
+        --vkpost)    vkpost=on; vkpost_set=1; shift ;;
+        --no-vkpost) vkpost=off; vkpost_set=1; shift ;;
+        --vkpost=*)  vkpost="${1#*=}"; vkpost_set=1; shift ;;
         --wayland)   wayland=1; wayland_set=1; shift ;;
         --no-wayland) wayland=0; wayland_set=1; shift ;;
         --hdr)       hdr=on; hdr_set=1; shift ;;
         --no-hdr)    hdr=off; hdr_set=1; shift ;;
         --hdr=*)     norm_onoff "${1#*=}" || die "invalid --hdr '${1#*=}' (expected on|off)"; hdr=$REPLY; hdr_set=1; shift ;;
-        --proxy=*)   proxy="${1#*=}"; proxy_set=1; shift ;;
-        --proxy)     [ $# -ge 2 ] || die "--proxy needs a value"; proxy="$2"; proxy_set=1; shift 2 ;;
         --fps=*)     fps="${1#*=}"; fps_set=1; shift ;;
         --fps)       [ $# -ge 2 ] || die "--fps needs a value"; fps="$2"; fps_set=1; shift 2 ;;
         --unfocused-fps=*) unfocused_fps="${1#*=}"; unfocused_fps_set=1; shift ;;
@@ -698,8 +712,6 @@ while [ $# -gt 0 ]; do
         --xess)      [ $# -ge 2 ] || die "--xess needs a value"; xess="$2"; xess_set=1; shift 2 ;;
         --dlss=*)    dlss="${1#*=}"; dlss_set=1; shift ;;
         --dlss)      [ $# -ge 2 ] || die "--dlss needs a value"; dlss="$2"; dlss_set=1; shift 2 ;;
-        --proton-upscalers=*) proton_upscalers="${1#*=}"; shift ;;
-        --proton-upscalers)   [ $# -ge 2 ] || die "--proton-upscalers needs a value"; proton_upscalers="$2"; shift 2 ;;
         --clean-preload) clean_preload=1; shift ;;
         --backend=*) backend="${1#*=}"; backend_set=1; shift ;;
         --backend)   [ $# -ge 2 ] || die "--backend needs a value"; backend="$2"; backend_set=1; shift 2 ;;
@@ -818,9 +830,9 @@ for t in "${tail[@]}"; do
     if [ -f "$cand" ]; then exe_path="$cand"; break; fi
 done
 
-# Candidate directories for proxy stat(2), in priority order:
+# Candidate game directories (used for per-game vkPost.conf discovery):
 # 1. Directory containing the game .exe (handles Steam subfolder games like bin/x64)
-# 2. STEAM_COMPAT_INSTALL_PATH (fallback if the proxy sits in the Steam app root)
+# 2. STEAM_COMPAT_INSTALL_PATH (fallback to Steam app root)
 gamedirs=()
 if [ -n "$exe_path" ]; then
     if [[ "$exe_path" == */* ]]; then
@@ -873,10 +885,10 @@ apply_cfg_rest() {
     for kv in "${kvs[@]}"; do
         val="${kv#*=}"
         case "$kv" in
-            proxy=*)
-                if [ "$proxy_set" != 1 ]; then
-                    if [[ "$val" =~ ^[A-Za-z0-9_.]+$ ]]; then proxy="$val"; proxy_set=1
-                    else log "warn: invalid proxy value in games.conf: $kv"; fi
+            vkpost=*)
+                if [ "$vkpost_set" != 1 ]; then
+                    if [ -n "$val" ]; then vkpost="$val"; vkpost_set=1
+                    else log "warn: invalid vkpost value in games.conf: $kv"; fi
                 fi
                 ;;
             fps=*)
@@ -931,7 +943,7 @@ apply_cfg_rest() {
                 ;;
             fsr4=*)
                 if [ "$fsr4_set" != 1 ]; then
-                    if [[ "$val" =~ ^(auto|off|on|force|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr4="$val"; fsr4_set=1
+                    if [[ "$val" =~ ^(auto|off|on|[0-9]+(\.[0-9A-Za-z_-]+)*)$ ]]; then fsr4="$val"; fsr4_set=1
                     else log "warn: invalid fsr4 value in games.conf: $kv"; fi
                 fi
                 ;;
@@ -1146,67 +1158,6 @@ if [ "$fps" -gt 0 ] && [ "$unfocused_fps" -gt "$fps" ]; then
     unfocused_fps=$fps
 fi
 
-# ------------------------------------------------------ proxy detection ------
-# stat(2) on the seven OptiScaler proxy names, next to the game .exe.
-# Nothing is opened, read, hashed, copied or written.
-detected_list=''
-if [ "$proxy" = auto ] || [ "$proxy" = detect ]; then
-    if [ "$wine" != 1 ]; then
-        proxy=''
-        log "detect: not a Wine/Proton launch -> no WINEDLLOVERRIDES"
-    elif [ "$detect" != 1 ]; then
-        proxy=''
-        log "detect: disabled by --no-detect -> set --proxy=<name> to override"
-    elif [ "${#gamedirs[@]}" -eq 0 ]; then
-        proxy=''
-        log "detect: game directory not found -> no WINEDLLOVERRIDES (use --proxy=<name>)"
-    else
-        best=''; best_t=-1; found=''; n_found=0; matched_dir=''
-        for gd in "${gamedirs[@]}"; do
-            declare -A seen=()
-            for c in dxgi winmm version dbghelp d3d12 wininet winhttp; do
-                for f in "$gd/$c.dll" "$gd/${c^}.dll" "$gd/${c^^}.dll"; do
-                    [ -f "$f" ] || continue
-                    [ -n "${seen[$c]:-}" ] && continue
-                    seen[$c]=1
-                    mt=$(stat -c %Y -- "$f" 2>/dev/null || echo 0)
-                    found+="${c}(${mt}) "
-                    n_found=$((n_found + 1))
-                    if [ "$mt" -gt "$best_t" ]; then best_t=$mt; best="$c"; fi
-                    break
-                done
-            done
-            unset seen
-            if [ -n "$best" ]; then
-                matched_dir="$gd"
-                gamedir="$gd"
-                break
-            fi
-        done
-        detected_list="${found% }"
-        if [ -n "$best" ]; then
-            proxy="$best"
-            log "detect: proxy DLLs present in $matched_dir: ${detected_list} -> using ${best} (newest mtime)"
-            if [ "$n_found" -gt 1 ]; then
-                log "detect: more than one proxy found; force with --proxy=<name> if wrong"
-            fi
-        else
-            proxy=''
-            log "detect: no proxy DLL (dxgi/winmm/version/dbghelp/d3d12/wininet/winhttp) in ${gamedirs[*]} -> no WINEDLLOVERRIDES"
-        fi
-    fi
-else
-    case "$proxy" in
-        off|none|no|0) proxy='' ;;
-        *)
-            if [ "$wine" != 1 ] && [ -n "$proxy" ]; then
-                log "proxy: '$proxy' ignored (not a Wine/Proton launch -> no WINEDLLOVERRIDES)"
-                proxy=''
-            fi
-            ;;
-    esac
-fi
-
 # ------------------------------------------------------------- env exports ---
 exported=''
 exported_safe=''
@@ -1268,74 +1219,19 @@ build_exported() {
     exported_safe="$out_safe"
 }
 
-# proxy names go straight into WINEDLLOVERRIDES: keep them boring
-if [ -n "$proxy" ] && ! [[ "$proxy" =~ ^[A-Za-z0-9_.]+$ ]]; then
-    die "invalid proxy name '$proxy' (letters, digits, '_' and '.' only)"
-fi
-# Reserve WINEDLLOVERRIDES as first summary token when a proxy is active
-if [ -n "$proxy" ]; then
-    exp_keys+=(WINEDLLOVERRIDES)
-    exp_seen[WINEDLLOVERRIDES]=1
-fi
-
-# Guard against Proton-CachyOS/GE-Proton swapping/injecting its own upscalers
-# into the prefix when the user already ships a proxy next to the .exe.
-case "${proton_upscalers:-auto}" in
-    on)
-        log "upscalers: PROTONFIXES_DISABLE_UPSCALERS not set (--proton-upscalers=on)"
-        ;;
-    auto|off|"")
-        if [ -n "$proxy" ]; then
-            set_export PROTONFIXES_DISABLE_UPSCALERS 1
-        fi
-        ;;
-    *) die "--proton-upscalers expects auto|on|off" ;;
-esac
-
 case "$fsr4" in
-    auto)
-        if [ -n "$proxy" ] && [ -n "${PROTON_FSR4_UPGRADE:-}" ] && [ "${PROTON_FSR4_UPGRADE}" != 0 ]; then
-            log "fsr4: PROTON_FSR4_UPGRADE=${PROTON_FSR4_UPGRADE} -> 0 (proxy in use, OptiScaler keeps the upscaler)"
-            set_export PROTON_FSR4_UPGRADE 0
-        fi
-        ;;
+    auto) ;;
     off|0)
         [ "$wine" = 1 ] && set_export PROTON_FSR4_UPGRADE 0
         ;;
     on|1)
-        if [ "$wine" = 1 ]; then
-            if [ -n "$proxy" ]; then
-                log "fsr4: skipping PROTON_FSR4_UPGRADE=1 (proxy '${proxy}' detected -> OptiScaler owns the upscaler; use --fsr4=force to override)"
-                if [ -n "${PROTON_FSR4_UPGRADE:-}" ] && [ "${PROTON_FSR4_UPGRADE}" != 0 ]; then
-                    set_export PROTON_FSR4_UPGRADE 0
-                fi
-            else
-                set_export PROTON_FSR4_UPGRADE 1
-            fi
-        fi
-        ;;
-    force)
-        if [ "$wine" = 1 ]; then
-            set_export PROTON_FSR4_UPGRADE 1
-            if [ -n "$proxy" ]; then
-                note "warning: --fsr4=force with proxy '${proxy}': Proton FSR4 upgrade and OptiScaler compete for the upscaler"
-            fi
-        fi
+        [ "$wine" = 1 ] && set_export PROTON_FSR4_UPGRADE 1
         ;;
     *)
         if [[ "$fsr4" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
-            if [ "$wine" = 1 ]; then
-                if [ -n "$proxy" ]; then
-                    log "fsr4: skipping PROTON_FSR4_UPGRADE=${fsr4} (proxy '${proxy}' detected -> OptiScaler owns the upscaler; use --fsr4=force to override)"
-                    if [ -n "${PROTON_FSR4_UPGRADE:-}" ] && [ "${PROTON_FSR4_UPGRADE}" != 0 ]; then
-                        set_export PROTON_FSR4_UPGRADE 0
-                    fi
-                else
-                    set_export PROTON_FSR4_UPGRADE "$fsr4"
-                fi
-            fi
+            [ "$wine" = 1 ] && set_export PROTON_FSR4_UPGRADE "$fsr4"
         else
-            die "--fsr4 expects auto|off|on|force|<version> (e.g. 4.1.1)"
+            die "--fsr4 expects auto|off|on|<version> (e.g. 4.1.1)"
         fi
         ;;
 esac
@@ -1348,23 +1244,15 @@ case "$fsr3" in
     off|0|"") ;;
     on|1)
         if [ "$wine" = 1 ]; then
-            if [ -n "$proxy" ]; then
-                log "fsr3: skipping PROTON_FFX3/FSR3_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-            else
-                set_export PROTON_FFX3_UPGRADE 1
-                set_export PROTON_FSR3_UPGRADE 1
-            fi
+            set_export PROTON_FFX3_UPGRADE 1
+            set_export PROTON_FSR3_UPGRADE 1
         fi
         ;;
     *)
         if [[ "$fsr3" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
             if [ "$wine" = 1 ]; then
-                if [ -n "$proxy" ]; then
-                    log "fsr3: skipping PROTON_FFX3/FSR3_UPGRADE=${fsr3} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-                else
-                    set_export PROTON_FFX3_UPGRADE "$fsr3"
-                    set_export PROTON_FSR3_UPGRADE "$fsr3"
-                fi
+                set_export PROTON_FFX3_UPGRADE "$fsr3"
+                set_export PROTON_FSR3_UPGRADE "$fsr3"
             fi
         else
             die "--fsr3 expects off|on|<version>"
@@ -1375,23 +1263,11 @@ esac
 case "$xess" in
     off|0|"") ;;
     on|1)
-        if [ "$wine" = 1 ]; then
-            if [ -n "$proxy" ]; then
-                log "xess: skipping PROTON_XESS_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-            else
-                set_export PROTON_XESS_UPGRADE 1
-            fi
-        fi
+        [ "$wine" = 1 ] && set_export PROTON_XESS_UPGRADE 1
         ;;
     *)
         if [[ "$xess" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
-            if [ "$wine" = 1 ]; then
-                if [ -n "$proxy" ]; then
-                    log "xess: skipping PROTON_XESS_UPGRADE=${xess} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-                else
-                    set_export PROTON_XESS_UPGRADE "$xess"
-                fi
-            fi
+            [ "$wine" = 1 ] && set_export PROTON_XESS_UPGRADE "$xess"
         else
             die "--xess expects off|on|<version>"
         fi
@@ -1401,23 +1277,11 @@ esac
 case "$dlss" in
     off|0|"") ;;
     on|1)
-        if [ "$wine" = 1 ]; then
-            if [ -n "$proxy" ]; then
-                log "dlss: skipping PROTON_DLSS_UPGRADE (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-            else
-                set_export PROTON_DLSS_UPGRADE 1
-            fi
-        fi
+        [ "$wine" = 1 ] && set_export PROTON_DLSS_UPGRADE 1
         ;;
     *)
         if [[ "$dlss" =~ ^[0-9]+(\.[0-9A-Za-z_-]+)*$ ]]; then
-            if [ "$wine" = 1 ]; then
-                if [ -n "$proxy" ]; then
-                    log "dlss: skipping PROTON_DLSS_UPGRADE=${dlss} (proxy '${proxy}' detected -> OptiScaler owns the upscaler)"
-                else
-                    set_export PROTON_DLSS_UPGRADE "$dlss"
-                fi
-            fi
+            [ "$wine" = 1 ] && set_export PROTON_DLSS_UPGRADE "$dlss"
         else
             die "--dlss expects off|on|<version>"
         fi
@@ -1440,9 +1304,6 @@ if [ "$wayland" = 1 ]; then
         log "wayland: Proton-Wineland detected -> PROTON_ENABLE_WAYLAND skipped (Wineland is Wayland-native)"
     else
         set_export PROTON_ENABLE_WAYLAND 1
-        if [ -n "$proxy" ]; then
-            log "note: PROTON_ENABLE_WAYLAND=1 with proxy '${proxy}': OptiScaler overlay (Insert) can lose input focus in some titles under winewayland.drv; use cachy-game (gamescope) if needed"
-        fi
     fi
 fi
 
@@ -1484,25 +1345,6 @@ apply_extra_env() {
 
 apply_extra_env "$cfg_env" warn
 apply_extra_env "$extra_env" die
-
-# Merge proxy into WINEDLLOVERRIDES AFTER apply_extra_env so overrides from
-# parent env, games.conf env= and CLI --env are preserved alongside the proxy.
-if [ -n "$proxy" ]; then
-    cur="${WINEDLLOVERRIDES:-}"
-    entries=()
-    if [ -n "$cur" ]; then
-        IFS=';' read -r -a items <<<"$cur"
-        for it in "${items[@]}"; do
-            [ -z "$it" ] && continue
-            _n="${it%%=*}"
-            [ "${_n,,}" = "${proxy,,}" ] && continue
-            entries+=("$it")
-        done
-    fi
-    entries+=("${proxy}=n,b")
-    _oifs=$IFS; IFS=';'; WINEDLLOVERRIDES="${entries[*]}"; IFS=$_oifs
-    set_export WINEDLLOVERRIDES "$WINEDLLOVERRIDES"
-fi
 
 # Synchronize PROTON_ENABLE_WAYLAND with internal $wayland / Wineland state
 if [ "$is_wineland" = 1 ] && [ "${PROTON_ENABLE_WAYLAND:-0}" != 0 ]; then
@@ -1571,7 +1413,7 @@ if [ "${#tail[@]}" -eq 0 ]; then
 fi
 
 # ------------------------------------------------------------- build cmd -----
-wrappers=()
+app_env=()
 if [ -n "$vk" ]; then
     _icds=''
     _icd_globs=()
@@ -1614,7 +1456,7 @@ if [ -n "$gl" ]; then
             ;;
         zink)
             # App-only override after gamescope -- so gamescope stays on native driver
-            wrappers+=(env MESA_LOADER_DRIVER_OVERRIDE=zink)
+            app_env+=(MESA_LOADER_DRIVER_OVERRIDE=zink)
             log "gl: enabling Zink OpenGL-over-Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)"
             ;;
         *)
@@ -1632,6 +1474,64 @@ mangoapp_added=0
 if [ "${gc_variant:-0}" = 1 ] && [ "$wayland" != 1 ] && [ "$gc_set" = 0 ]; then
     use_gamescope=on
     log "gamescope: re-enabled (Wine Wayland disabled and no other mode was chosen)"
+fi
+
+# vkPost Vulkan post-processing:
+# When gamescope wraps the launch, pass ENABLE_VKPOST/VKPOST_CONFIG_FILE via
+# app_env AFTER `gamescope --` so gamescope itself never loads libvkpost.so.
+vkpost_state='off'
+vkpost_conf=''
+will_wrap_gs=0
+if [ "$use_gamescope" = on ] && [ "$nested" != 1 ] && command -v gamescope >/dev/null 2>&1; then
+    will_wrap_gs=1
+fi
+case "${vkpost,,}" in
+    ""|off|0|false|no)
+        if [ "$vkpost_set" = 1 ]; then
+            unset_export ENABLE_VKPOST
+            set_export DISABLE_VKPOST 1
+            log "vkpost: disabled (DISABLE_VKPOST=1)"
+        fi
+        ;;
+    on|1|true|yes)
+        vkpost_state='on'
+        _vp_default="${XDG_CONFIG_HOME:-$HOME/.config}/vkPost/vkPost.conf"
+        for _gd in "${gamedirs[@]}"; do
+            if [ -r "$_gd/vkPost.conf" ]; then
+                vkpost_conf="$_gd/vkPost.conf"
+                break
+            fi
+        done
+        if [ -z "$vkpost_conf" ] && [ -r "$_vp_default" ]; then
+            vkpost_conf="$_vp_default"
+        fi
+        unset _vp_default _gd
+        ;;
+    *)
+        vkpost_state='on'
+        vkpost_conf="$vkpost"
+        if [ "${vkpost_conf:0:1}" = '~' ] && [ "${vkpost_conf:1:1}" = '/' ]; then
+            vkpost_conf="${HOME}/${vkpost_conf:2}"
+        fi
+        if [ ! -r "$vkpost_conf" ]; then
+            log "vkpost: warning - config file '$vkpost_conf' not readable"
+        fi
+        ;;
+esac
+if [ "$vkpost_state" = on ]; then
+    if ! has_vkpost_layer; then
+        log "vkpost: warning - vkPost Vulkan implicit layer not found in implicit_layer.d"
+    fi
+    if [ "$will_wrap_gs" = 1 ]; then
+        unset_export ENABLE_VKPOST
+        app_env+=(ENABLE_VKPOST=1)
+        [ -n "$vkpost_conf" ] && app_env+=("VKPOST_CONFIG_FILE=$vkpost_conf")
+        log "vkpost: enabled app-only after gamescope --${vkpost_conf:+ (config: $vkpost_conf)}"
+    else
+        set_export ENABLE_VKPOST 1
+        [ -n "$vkpost_conf" ] && set_export VKPOST_CONFIG_FILE "$vkpost_conf"
+        log "vkpost: enabled${vkpost_conf:+ (config: $vkpost_conf)}"
+    fi
 fi
 
 if [ "$hdr" = on ]; then
@@ -1732,9 +1632,9 @@ elif [ "$nested" = 1 ]; then
     fi
 fi
 
-# App-only GPU/GL wrappers go AFTER gamescope --
-if [ "${#wrappers[@]}" -gt 0 ]; then
-    cmd+=("${wrappers[@]}")
+# App-only GPU/GL/post-processing env overrides go AFTER gamescope --
+if [ "${#app_env[@]}" -gt 0 ]; then
+    cmd+=(env "${app_env[@]}")
 fi
 
 # Without gamescope, fall back to the mangohud wrapper.
@@ -1776,13 +1676,13 @@ log "context : launcher=$launcher wine=$wine gameid=${GAMEID:-none} faugusid=${F
 [ -n "$cfg_hit" ] && log "config  : games.conf match '$cfg_hit'"
 log "gamedir : ${gamedir:-<unknown>}"
 log "exe     : ${exe_path:-<unknown>}"
-log "proxy   : ${proxy:-<none>} found='${detected_list:-}'"
+log "vkpost  : ${vkpost_state}${vkpost_conf:+ ($vkpost_conf)}"
 log "env     : ${exported_safe:-<none>}"
 log "cmd     : $final_safe"
 
 if ensure_log && [ "$dry_run" != 1 ]; then
     (umask 077 && printf '%s | %s | %s | %s\n' "$ts_iso" \
-        "${GAMEID:-${appid_val:-cli}}" "${proxy:-noproxy}" "$final_safe" >>"$HIST_FILE") 2>/dev/null || true
+        "${GAMEID:-${appid_val:-cli}}" "$([ "$vkpost_state" = on ] && echo vkpost || echo novkpost)" "$final_safe" >>"$HIST_FILE") 2>/dev/null || true
     # Keep history bounded without rewriting on every launch
     mapfile -t _hist <"$HIST_FILE" 2>/dev/null || _hist=()
     if [ "${#_hist[@]}" -gt 500 ]; then

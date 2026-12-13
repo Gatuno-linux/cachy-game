@@ -151,23 +151,47 @@ assert_contains "autodetect-hypr-res" "$out" "-W 1920 -H 1080"
 assert_contains "autodetect-hypr-60hz" "$out" "-r 60"
 rm -f "$MOCK_BIN/hyprctl"
 
-# 6. OptiScaler proxy auto-detection (all 7 DLLs, mtime priority, merge WINEDLLOVERRIDES)
-for dll in dxgi winmm version dbghelp d3d12 wininet winhttp; do
-    d="$TMP_ROOT/proxy-$dll"
-    mkdir -p "$d"
-    : >"$d/Game.exe"
-    : >"$d/${dll}.dll"
-    out=$(run_cg env WINEDLLOVERRIDES="foo=n" "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$d/Game.exe")
-    assert_contains "proxy-$dll-override" "$out" "WINEDLLOVERRIDES=\"foo=n;${dll}=n,b\""
-    assert_contains "proxy-$dll-upscalers" "$out" "PROTONFIXES_DISABLE_UPSCALERS=1"
-done
+# 6. vkPost integration (app-only after gamescope, per-game config, cachy-wayland, disable)
+mkdir -p "$FAKE_HOME/.config/vkPost"
+printf 'effects = deband:cas\ncasSharpness = 0.6\n' >"$FAKE_HOME/.config/vkPost/vkPost.conf"
 
-# 7. Native Linux binary skips WINEDLLOVERRIDES even if dxgi.dll sits next to it
+# 6a. --vkpost inside gamescope places ENABLE_VKPOST AFTER `gamescope --` (never before)
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --vkpost -- "$FAKE_GAME/TestGame.exe")
+assert_contains "vkpost-after-gs" "$out" "-- env ENABLE_VKPOST=1 VKPOST_CONFIG_FILE=$FAKE_HOME/.config/vkPost/vkPost.conf"
+assert_not_contains "vkpost-not-before-gs" "${out%%gamescope*}" "ENABLE_VKPOST"
+
+# 6b. --vkpost + --gl=zink merge into a single `env` invocation after `gamescope --`
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --gl=zink --vkpost -- "$FAKE_GAME/TestGame.exe")
+assert_contains "vkpost-zink-single-env" "$out" "-- env MESA_LOADER_DRIVER_OVERRIDE=zink ENABLE_VKPOST=1 VKPOST_CONFIG_FILE=$FAKE_HOME/.config/vkPost/vkPost.conf"
+
+# 6c. Per-game <gamedir>/vkPost.conf takes priority over ~/.config/vkPost/vkPost.conf
+d_vp="$TMP_ROOT/vkpost-game"
+mkdir -p "$d_vp"
+: >"$d_vp/Game.exe"
+printf 'effects = cas\n' >"$d_vp/vkPost.conf"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --vkpost -- "$d_vp/Game.exe")
+assert_contains "vkpost-per-game-conf" "$out" "VKPOST_CONFIG_FILE=$d_vp/vkPost.conf"
+
+# 6d. Explicit --vkpost=~/custom.conf expands tilde
+printf 'effects = dls\n' >"$FAKE_HOME/custom-vkpost.conf"
+out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --vkpost=~/custom-vkpost.conf -- "$FAKE_GAME/TestGame.exe")
+assert_contains "vkpost-tilde-conf" "$out" "VKPOST_CONFIG_FILE=$FAKE_HOME/custom-vkpost.conf"
+
+# 6e. --vkpost under cachy-wayland (no gamescope) exports directly
+out=$(run_cg "$MOCK_BIN/cachy-wayland" --dry-run --vkpost -- "$FAKE_GAME/TestGame.exe")
+assert_contains "vkpost-wayland-enable" "$out" "ENABLE_VKPOST=1"
+assert_contains "vkpost-wayland-conf" "$out" "VKPOST_CONFIG_FILE=$FAKE_HOME/.config/vkPost/vkPost.conf"
+
+# 6f. --no-vkpost exports DISABLE_VKPOST=1 and unsets inherited ENABLE_VKPOST
+out=$(run_cg env ENABLE_VKPOST=1 "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --no-vkpost -- "$FAKE_GAME/TestGame.exe")
+assert_contains "vkpost-disable-env" "$out" "DISABLE_VKPOST=1"
+assert_not_contains "vkpost-disable-no-enable" "$out" "ENABLE_VKPOST=1"
+
+# 7. Native Linux binary fixture (for Wayland SDL2/SDL3 and Proton-skip checks)
 d_nat="$TMP_ROOT/native-game"
 mkdir -p "$d_nat"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$d_nat/native_bin"
 chmod +x "$d_nat/native_bin"
-: >"$d_nat/dxgi.dll"
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$d_nat/native_bin")
 assert_not_contains "native-no-winedll" "$out" "WINEDLLOVERRIDES"
 
@@ -201,21 +225,23 @@ assert_contains "gs-borderless" "$out" " -b "
 
 # 10. games.conf precedence (CLI > env > specific > '*')
 cat >"$FAKE_HOME/.config/cachy-game/games.conf" <<'EOF'
-*         res=1920x1080 fps=120 unfocused-fps=30
-testgame  fps=90 proxy=winmm hdr=on
+*         res=1920x1080 fps=120 unfocused-fps=30 vkpost=on
+testgame  fps=90 hdr=on
 EOF
 out=$(run_cg "$SCRIPT" --dry-run -- "$FAKE_GAME/TestGame.exe")
 assert_contains "conf-star-res" "$out" "-W 1920 -H 1080"
 assert_contains "conf-spec-fps" "$out" "-r 90 -o 30"
-assert_contains "conf-spec-proxy" "$out" 'WINEDLLOVERRIDES="winmm=n,b"'
+assert_contains "conf-star-vkpost" "$out" "-- env ENABLE_VKPOST=1"
 assert_contains "conf-spec-hdr" "$out" "--hdr-enabled"
 
-out=$(run_cg "$SCRIPT" --dry-run --fps=75 --no-hdr -- "$FAKE_GAME/TestGame.exe")
+out=$(run_cg "$SCRIPT" --dry-run --fps=75 --no-hdr --no-vkpost -- "$FAKE_GAME/TestGame.exe")
 assert_contains "conf-cli-wins-fps" "$out" "-r 75"
 assert_not_contains "conf-cli-wins-hdr" "$out" "--hdr-enabled"
+assert_contains "conf-cli-wins-vkpost-off" "$out" "DISABLE_VKPOST=1"
+assert_not_contains "conf-cli-wins-no-vkpost" "$out" "ENABLE_VKPOST=1"
 rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
 
-# 11. Guard rails: MANGOHUD=1 unset with --mangoapp, nested gamescope skipped, ENV_BLOCK, FSR4+proxy, zink placement
+# 11. Guard rails: MANGOHUD=1 unset with --mangoapp, nested gamescope skipped, ENV_BLOCK, zink placement
 out=$(run_cg env MANGOHUD=1 "$SCRIPT" --dry-run --res=1920x1080 --fps=60 -- "$FAKE_GAME/TestGame.exe")
 assert_not_contains "guard-mangohud-env" "$out" "MANGOHUD=1"
 
@@ -225,9 +251,6 @@ assert_not_contains "guard-nested-gs" "$out" "gamescope"
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --env="WINEPREFIX=/tmp/bad TEST_OK=1" -- "$FAKE_GAME/TestGame.exe")
 assert_not_contains "guard-env-block" "$out" "WINEPREFIX=/tmp/bad"
 assert_contains "guard-env-allow" "$out" "TEST_OK=1"
-
-out=$(run_cg env PROTON_FSR4_UPGRADE=1 "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --proxy=dxgi -- "$FAKE_GAME/TestGame.exe")
-assert_contains "guard-fsr4-proxy" "$out" "PROTON_FSR4_UPGRADE=0"
 
 out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --gl=zink -- "$FAKE_GAME/TestGame.exe")
 assert_contains "gl-zink-after-gs" "$out" "-- env MESA_LOADER_DRIVER_OVERRIDE=zink"
@@ -259,21 +282,11 @@ assert_contains "conf-fsr4-hud" "$out" "PROTON_FSR4_INDICATOR=1"
 assert_contains "conf-xess" "$out" "PROTON_XESS_UPGRADE=1"
 rm -f "$FAKE_HOME/.config/cachy-game/games.conf"
 
-# Auto-yield to OptiScaler proxy when fsr4=on / version / fsr3 / xess / dlss, vs fsr4=force override
-out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --proxy=dxgi --fsr4=on --fsr3=on --xess=on --dlss=on -- "$FAKE_GAME/TestGame.exe")
-assert_not_contains "yield-fsr4-on" "$out" "PROTON_FSR4_UPGRADE=1"
-assert_not_contains "yield-fsr3-on" "$out" "PROTON_FFX3_UPGRADE=1"
-assert_not_contains "yield-xess-on" "$out" "PROTON_XESS_UPGRADE=1"
-assert_not_contains "yield-dlss-on" "$out" "PROTON_DLSS_UPGRADE=1"
-assert_contains "yield-keeps-proxy" "$out" 'WINEDLLOVERRIDES="dxgi=n,b"'
-
-out=$(run_cg "$SCRIPT" --dry-run --res=1920x1080 --fps=60 --proxy=dxgi --fsr4=force -- "$FAKE_GAME/TestGame.exe" 2>/dev/null)
-assert_contains "force-fsr4-with-proxy" "$out" "PROTON_FSR4_UPGRADE=1"
-
 # 13. Sanity error checks
 assert_fails "err-unexpanded-command" run_cg "$SCRIPT" --dry-run -- %command%
 assert_fails "err-recursive-call" run_cg "$SCRIPT" --dry-run -- cachy-game /bin/true
 assert_fails "err-no-command" run_cg "$SCRIPT" --dry-run
+assert_fails "err-removed-proxy-flag" run_cg "$SCRIPT" --dry-run --proxy=dxgi -- "$FAKE_GAME/TestGame.exe"
 
 printf 'Tests complete: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

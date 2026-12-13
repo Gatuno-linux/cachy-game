@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.0.0] - 2026-12-12
+### Added
+- First-class **`vkPost`** Vulkan post-processing integration (`--vkpost[=on|off|<conf>]`, `--no-vkpost`, `CACHY_VKPOST`, and `vkpost=` in `games.conf`).
+- App-only `vkPost` injection **after `gamescope --`** (merged with `--gl=zink` into a single `env` invocation) so `gamescope` itself never loads `libvkpost.so`.
+- Automatic per-game `<gamedir>/vkPost.conf` discovery with fallback to `~/.config/vkPost/vkPost.conf`, explicit `DISABLE_VKPOST=1` on `vkpost=off`, and `vkPost` status summary in `--status`.
+
+### Removed
+- Removed all OptiScaler / proxy DLL detection and override machinery (`--proxy`, `--no-proxy`, `--detect`, `--no-detect`, `--proton-upscalers`, `CACHY_PROXY`, `CACHY_DETECT`, `CACHY_PROTON_UPSCALERS`, `proxy=` in `games.conf`, `PROTONFIXES_DISABLE_UPSCALERS`, and `--fsr4=force`). Native Proton upscaler upgrades (`--fsr4`, `--fsr3`, `--xess`, `--dlss`) now run directly with zero directory-scanning overhead.
+
 ## [2.1.3] - 2026-12-12
 ### Added
 - Native **Umbriel** compositor support in display auto-detection (`umbriel outputs`, gated by `UMBRIEL_SOCKET`): prefers the focused output, honors `--output=<connector>`, and ignores outputs reported as `Enabled: no` / `Power: off`. Covered by new tests.
